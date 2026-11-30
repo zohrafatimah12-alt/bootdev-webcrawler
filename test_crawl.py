@@ -10,7 +10,7 @@ from crawl import (
 )
 
 
-class TestCrawl(unittest.TestCase):
+class TestCrawlBasics(unittest.TestCase):
 
     # URL normalization tests
 

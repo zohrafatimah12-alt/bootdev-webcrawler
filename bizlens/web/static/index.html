@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BizLens AI | Company research and business analysis</title>
+  <meta name="description" content="BizLens AI is a company research tool for evidence-backed business analysis. Currently in development.">
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=general-sans@400,500,600&display=swap">
+  <link rel="stylesheet" href="/static/css/styles.css">
+  <script src="/static/js/art.js" defer></script>
+  <script src="/static/js/app.js" defer></script>
+</head>
+<body>
+
+<section class="hero" id="home">
+  <header class="nav wrap">
+    <a class="logo" href="#home">BizLens</a>
+    <button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu" aria-label="Open menu"><i></i><i></i><i></i></button>
+    <div class="nav-menu" id="menu">
+      <nav class="nav-pill" aria-label="Main">
+        <a class="active" href="#home">Home</a>
+        <a href="#reports">Reports</a>
+        <a href="#compare">Compare</a>
+        <a href="#sources">Sources</a>
+        <details class="dropdown">
+          <summary>Features</summary>
+          <div>
+            <a href="#overview">Company overview</a>
+            <a href="#business-model">Business model</a>
+            <a href="#products">Products and services</a>
+            <a href="#swot">SWOT analysis</a>
+            <a href="#competitors">Competitors</a>
+          </div>
+        </details>
+      </nav>
+      <div class="nav-actions">
+        <a href="#features">How it works</a>
+        <a class="btn btn-nav" href="#analyze">Get started</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="hero-body wrap">
+    <div class="squares squares-hero" aria-hidden="true"></div>
+    <h1>The AI researching tool <br>for Business analysis</h1>
+    <p class="hero-sub">Turn a company website into a research report with evidence you can check</p>
+
+    <form class="url-form" id="analyze" action="/" novalidate>
+      <label class="sr-only" for="company-url">Company website URL</label>
+      <input id="company-url" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://example.com">
+      <button class="btn btn-glow" type="submit">Analyze</button>
+    </form>
+    <p class="form-status" id="form-status" role="status">Preview: analysis isn't connected yet.</p>
+
+    <svg class="beam" viewBox="0 0 1024 150" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="beamV" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#fff"/>
+          <stop offset=".34" stop-color="#d6fbff"/>
+          <stop offset=".64" stop-color="#55e4ff" stop-opacity=".98"/>
+          <stop offset=".86" stop-color="#249cff" stop-opacity=".85"/>
+          <stop offset="1" stop-color="#1d55d8" stop-opacity=".4"/>
+        </linearGradient>
+        <linearGradient id="beamPink" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#ff7ad9"/>
+          <stop offset=".5" stop-color="#b9a0ff"/>
+          <stop offset="1" stop-color="#4aa8ff"/>
+        </linearGradient>
+        <filter id="blur3" x="-20%" y="-30%" width="140%" height="170%"><feGaussianBlur stdDeviation="3"/></filter>
+        <filter id="blur9" x="-30%" y="-50%" width="160%" height="210%"><feGaussianBlur stdDeviation="9"/></filter>
+      </defs>
+      <path d="M440 0H584C590 70 700 128 972 145V150H52V145C324 128 434 70 440 0Z" fill="url(#beamPink)" opacity=".45" filter="url(#blur9)"/>
+      <path d="M458 0H566C578 80 690 130 940 147H84C334 130 446 80 458 0Z" fill="url(#beamV)" filter="url(#blur3)"/>
+      <path d="M474 0H550C560 70 590 108 660 147H364C434 108 464 70 474 0Z" fill="#fff" opacity=".75" filter="url(#blur9)"/>
+    </svg>
+
+    <div class="showcase">
+      <div class="glass-panel"><svg data-art="hero-map" viewBox="0 0 425 350" role="img" aria-label="Illustration: report topics connected to BizLens"></svg></div>
+      <div class="glass-panel"><svg data-art="hero-assistant" viewBox="0 0 425 350" role="img" aria-label="Illustration: finding supporting evidence"></svg></div>
+    </div>
+
+    <ul class="source-strip" aria-label="Source types, in priority order">
+      <li><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>Official sites</li>
+      <li><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7"/></svg>Annual reports</li>
+      <li><svg viewBox="0 0 24 24"><path d="M4 5h6l2 3h8v11H4zM8 14h8"/></svg>Filings</li>
+      <li><svg viewBox="0 0 24 24"><path d="M8 7H3m0 0 3-3M3 7l3 3M16 17h5m0 0-3-3m3 3-3 3M9 15l6-6"/></svg>Competitors</li>
+      <li><svg viewBox="0 0 24 24"><path d="M3 9l9-6 9 6zM5 10v8m5-8v8m4-8v8m5-8v8M3 21h18"/></svg>Government</li>
+      <li><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6M8 11v1m2-4v4m2-2v2"/></svg>Research</li>
+    </ul>
+  </div>
+</section>
+
+<section class="discover" id="reports">
+  <div class="wrap">
+    <div class="squares squares-discover" aria-hidden="true"></div>
+    <h2>Discover what would you <br>like to do <span class="grad">with BizLens?</span></h2>
+    <a class="btn btn-solid discover-cta" href="#analyze">Analyze a company</a>
+    <div class="num-cards">
+      <article class="num-card">
+        <span class="spark" aria-hidden="true"></span><span class="num">001</span>
+        <h3>Create reports on <br>companies</h3>
+      </article>
+      <article class="num-card alt" id="compare">
+        <span class="spark" aria-hidden="true"></span><span class="num">002</span>
+        <h3>Compare two companies <br>side by side</h3>
+      </article>
+      <article class="num-card">
+        <span class="spark" aria-hidden="true"></span><span class="num">003</span>
+        <h3>Check claims against <br>their sources</h3>
+      </article>
+    </div>
+    <p class="discover-note">Built for students, analysts, founders and researchers who want to understand a company without opening dozens of pages.</p>
+  </div>
+</section>
+
+<section class="features" id="features">
+  <div class="wrap">
+    <p class="pill">Core features</p>
+    <h2>AI-assisted process <br>&amp; <span class="grad">evidence-driven</span> results</h2>
+
+    <div class="bento">
+      <article class="card card-wide card-a" id="overview">
+        <header class="card-title"><span class="badge" aria-hidden="true"></span><h3>Company overview, in plain language</h3></header>
+        <svg data-art="topic-map" viewBox="0 0 450 313" aria-hidden="true"></svg>
+      </article>
+      <article class="card card-wide card-b" id="evidence">
+        <header class="card-title"><span class="badge" aria-hidden="true"></span><h3>Evidence attached to every factual claim</h3></header>
+        <svg data-art="evidence-flow" viewBox="0 0 450 313" aria-hidden="true"></svg>
+      </article>
+      <article class="card card-c" id="business-model">
+        <svg data-art="model-builder" viewBox="0 0 295 327" aria-hidden="true"></svg>
+        <header class="card-title bottom"><span class="badge" aria-hidden="true"></span><h3>Understand the business <br>model</h3></header>
+      </article>
+      <article class="card card-d" id="swot">
+        <header class="card-title"><span class="badge" aria-hidden="true"></span><h3>SWOT analysis with <br>hypotheses labelled</h3></header>
+        <svg data-art="swot-menu" viewBox="0 0 295 327" aria-hidden="true"></svg>
+        <span id="products" class="anchor"></span>
+      </article>
+      <article class="card card-e" id="competitors">
+        <svg data-art="orbit" viewBox="0 0 295 327" aria-hidden="true"></svg>
+        <header class="card-title bottom"><span class="badge" aria-hidden="true"></span><h3>Products and competitor <br>research in one place</h3></header>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="sources" id="sources">
+  <div class="sources-inner">
+    <svg class="sources-beam" viewBox="0 0 1024 540" aria-hidden="true"></svg>
+    <div class="sources-copy">
+      <h2>Put the best <br>sources behind <br>your reports</h2>
+      <p>Official websites come first, then filings, regulators and reputable research. Every excerpt links back to where it came from.</p>
+      <a class="btn btn-ghost" href="#analyze">Get started</a>
+      <div class="progress" aria-hidden="true"><span></span></div>
+    </div>
+    <svg class="sources-art" data-art="sources" viewBox="456 40 568 460" role="img" aria-label="Illustration: collecting sources for a report"></svg>
+  </div>
+</section>
+
+<section class="labels" aria-labelledby="labels-title">
+  <div class="wrap">
+    <div class="labels-head">
+      <h2 id="labels-title">Know what is fact and <br><span class="grad">what is not</span></h2>
+      <div class="arrows">
+        <button type="button" data-scroll="-1" aria-label="Previous label">&#8249;</button>
+        <button type="button" data-scroll="1" aria-label="Next label">&#8250;</button>
+      </div>
+    </div>
+  </div>
+  <div class="track" tabindex="0" aria-label="How BizLens labels claims">
+    <article class="label-card">
+      <h3>Company-stated</h3><small>The company says it</small>
+      <p><span>Taken from the company's own pages.</span> <strong>Shown with the excerpt and link</strong> <span>so you can read it yourself.</span></p>
+    </article>
+    <article class="label-card featured">
+      <div class="featured-art" aria-hidden="true"><svg data-art="lens" viewBox="0 0 250 150"></svg></div>
+      <div class="featured-body">
+        <h3>Independently supported</h3><small>A separate source backs it</small>
+        <p>A source outside the company <strong>says the same thing.</strong> A matching quote still is not proof that it is true.</p>
+        <footer>Source link included</footer>
+      </div>
+    </article>
+    <article class="label-card">
+      <h3>Interpretation</h3><small>Reasoned from evidence</small>
+      <p><span>An analytical reading of the sources.</span> <strong>Clearly separated from facts</strong> <span>in every report.</span></p>
+    </article>
+    <article class="label-card">
+      <h3>Hypothesis</h3><small>Needs investigation</small>
+      <p><span>A possible risk or opportunity.</span> <strong>Treat it as a question to test,</strong> <span>not as a conclusion.</span></p>
+    </article>
+    <article class="label-card">
+      <h3>Not found</h3><small>Missing information</small>
+      <p><span>If the sources do not say,</span> <strong>BizLens should say so</strong> <span>and never fill the gap with a guess.</span></p>
+    </article>
+  </div>
+</section>
+
+<section class="cta">
+  <div class="wrap">
+    <div class="cta-box">
+      <div class="squares squares-cta" aria-hidden="true"></div>
+      <h2>Your company research AI. <br>Evidence you can check.</h2>
+      <a class="btn btn-glow" href="#analyze">Analyze a company website</a>
+      <small>In development. Public websites only.</small>
+    </div>
+  </div>
+</section>
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer-top">
+      <nav aria-label="Analysis"><h4>Analysis</h4><a href="#overview">Overview</a><a href="#business-model">Business model</a><a href="#swot">SWOT</a><a href="#competitors">Competitors</a></nav>
+      <nav aria-label="Research"><h4>Research</h4><a href="#reports">Reports</a><a href="#compare">Compare</a></nav>
+      <nav aria-label="Resources"><h4>Resources</h4><a href="#features">How it works</a><a href="#sources">Sources</a></nav>
+      <div class="footer-brand">
+        <div class="footer-line"><p>BizLens AI is a research assistant for understanding companies</p><small>&copy; BizLens 2026</small></div>
+        <svg class="wordmark" viewBox="0 0 451 132" role="img" aria-label="BizLens">
+          <defs><linearGradient id="wm" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f0489e"/><stop offset=".55" stop-color="#9a6ad2"/><stop offset="1" stop-color="#3b86f6"/></linearGradient></defs>
+          <text x="0" y="116" textLength="449" lengthAdjust="spacingAndGlyphs" fill="url(#wm)">BizLens</text>
+        </svg>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>Preview build</span>
+      <a href="https://dribbble.com/shots/26425819" target="_blank" rel="noopener noreferrer">Design reference: Omotive on Dribbble</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

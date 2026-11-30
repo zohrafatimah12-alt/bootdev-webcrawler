@@ -13,3 +13,8 @@ wheels/
 *.pyc
 report.json
 .env
+
+# BizLens local data (databases, exports)
+data/
+.env.*
+!.env.example
