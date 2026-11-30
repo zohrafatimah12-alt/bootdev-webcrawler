@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="card blank" role="alert"><span class="blank-mark" aria-hidden="true"></span><h1>{{ title }}</h1><p>{{ message }}</p><a class="btn " href="{{ back }}">Go back</a></div>
+{% endblock %}

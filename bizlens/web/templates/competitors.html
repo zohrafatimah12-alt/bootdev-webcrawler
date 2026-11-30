@@ -1,0 +1,69 @@
+{% extends "base.html" %}{% import "macros.html" as m %}
+{% block heading %}Competitor intelligence{% endblock %}
+{% block content %}
+{% set base = '/c/' ~ (report.company.domain|urlencode) %}
+<p class="banner">A competitor is a <strong>hypothesis</strong> until you confirm it. Confirming records your judgement; it does not independently verify competition. This is not a complete market search.</p>
+<section class="card">
+  <h2>Your competitor list</h2>
+  {% if not competitors %}<p class="empty">No competitors added yet.</p>{% endif %}
+  {% for c in competitors %}
+  <article class="rival">
+    <div class="claim-top"><h3>{{ c.name }}</h3><span class="badge {{ {'hypothesis':'v-hypothesis','user_confirmed':'v-verified','user_rejected':'v-rejected'}[c.status] }}">{{ {'hypothesis':'Unconfirmed hypothesis','user_confirmed':'Confirmed by you','user_rejected':'Rejected by you'}[c.status] }}</span></div>
+    <p class="muted">{{ c.url or 'No website address' }} · {{ 'From comparison wording on a collected page' if c.origin == 'source_lead' else 'Added by you' }}</p>
+    {% if c.excerpt %}<blockquote>“{{ c.excerpt }}”</blockquote>{% if c.source_url|safe_url %}<a href="{{ c.source_url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ c.source_url }} ↗</a>{% endif %}{% endif %}
+    <details class="profile"><summary>Competitor profile</summary>
+      {% set p = c.profile %}
+      {% if not p %}<p class="empty">Not collected yet, so there is no profile.</p>
+      {% elif not p.profile %}<p class="empty">Collected, but not analyzed yet.</p>
+      {% else %}<dl class="facts">
+        {% for title, items in [('Products', p.products|map(attribute='name')|list), ('Target audience', p.overview|selectattr('key','equalto','target_customers')|map(attribute='claims')|sum(start=[])|map(attribute='statement')|list), ('Pricing (source text)', p.products|selectattr('price')|map(attribute='price')|map(attribute='price')|list), ('Positioning', p.overview|selectattr('key','equalto','value_proposition')|map(attribute='claims')|sum(start=[])|map(attribute='statement')|list)] %}
+        <dt>{{ title }}</dt><dd>{% if items %}<ul>{% for i in items %}<li>{{ i }}</li>{% endfor %}</ul>{% else %}Not found or not analyzed{% endif %}</dd>{% endfor %}
+      </dl><p class="muted">From that company's own research. Open it to see each statement's evidence and verification state.</p>{% endif %}
+    </details>
+    <div class="actions">
+      {% for action, label in [('confirm','Confirm'),('reject','Reject')] if not ((action == 'confirm' and c.status == 'user_confirmed') or (action == 'reject' and c.status == 'user_rejected')) %}
+      <form method="post" action="{{ base }}/competitors/status" data-once><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ c.name }}"><button class="btn btn-small {{ 'btn-line' if action == 'reject' }}" name="action" value="{{ action }}">{{ label }}</button></form>
+      {% endfor %}
+      {% if c.collected %}
+      <a class="btn btn-small btn-line" href="/c/{{ c.domain|urlencode }}/overview">View research</a>
+      <a class="btn btn-small" href="/compare?a={{ report.company.domain|urlencode }}&amp;b={{ c.domain|urlencode }}">Compare</a>
+      {% elif c.url %}
+      <form method="post" action="/collect" data-once><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="url" value="{{ c.url }}"><input type="hidden" name="max_pages" value="20"><button class="btn btn-small" type="submit">Collect website</button></form>
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</section>
+<section class="card">
+  <h2>Add a competitor</h2>
+  <form class="form-row" method="post" action="{{ base }}/competitors" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="run" value="{{ report.run.id }}">
+    <label>Name<input name="name" required maxlength="120"></label>
+    <label>Website (optional)<input name="url" inputmode="url" maxlength="500" placeholder="https://example.com"></label>
+    <button class="btn" type="submit">Add as hypothesis</button>
+  </form>
+</section>
+<section class="card">
+  <h2>Leads from collected pages</h2>
+  <p class="muted">Lines with comparison wording. Many name no competitor. A name you add from a line must appear in it. No AI memory or paid search is used.</p>
+  {% if not leads %}<p class="empty">No comparison wording was found in the collected pages.</p>{% endif %}
+  {% for lead in leads %}
+  <article class="lead">
+    <blockquote>“{{ lead.excerpt }}”</blockquote>
+    <a href="{{ lead.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ lead.url }} ↗</a>
+    <details><summary>This line names a competitor</summary>
+      <form class="form-row" method="post" action="{{ base }}/competitors" data-once>
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="run" value="{{ report.run.id }}"><input type="hidden" name="lead" value="{{ loop.index }}">
+        <label>Name as written in the line<input name="name" required maxlength="120"></label>
+        <label>Website (optional)<input name="url" maxlength="500"></label>
+        <button class="btn btn-small" type="submit">Add as hypothesis</button>
+      </form>
+    </details>
+  </article>
+  {% endfor %}
+</section>
+{% if collected %}
+<section class="card"><h2>Compare with any collected company</h2><div class="chips">
+  {% for c in collected %}<a href="/compare?a={{ report.company.domain|urlencode }}&amp;b={{ c.domain|urlencode }}">{{ c.name or c.domain }}</a>{% endfor %}</div></section>
+{% endif %}
+{% endblock %}

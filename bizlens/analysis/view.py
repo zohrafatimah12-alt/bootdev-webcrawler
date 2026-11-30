@@ -1,6 +1,6 @@
 """Print saved results. Needs no API key and no network."""
 
-from bizlens.analysis import prompts, store, swot
+from bizlens.analysis import insights, prompts, store, swot
 
 LABELS = {
     "company_stated": "Company-stated (wording matches quotes)",
@@ -69,15 +69,16 @@ def show_profile(connection, analysis) -> None:
     _rejected(rejected)
 
 
-def show_swot(connection, analysis, profile_analysis) -> None:
+def show_reasoned(connection, analysis, profile_analysis, title: str,
+                  prefix: str, groups: dict[str, str]) -> None:
     claims = store.load_claims(connection, analysis["id"])
-    print(f"\n=== SWOT (analysis {analysis['id']}) ===")
+    print(f"\n=== {title} (analysis {analysis['id']}) ===")
     if profile_analysis and analysis["based_on_id"] != profile_analysis["id"]:
-        print("OUT OF DATE: the company analysis changed after this SWOT was made.")
+        print("OUT OF DATE: the company analysis changed after this was made.")
     basis_rows = {c["id"]: c for c in store.load_claims(connection, analysis["based_on_id"])}
-    for quadrant in swot.QUADRANTS:
-        print(f"\n{quadrant.title()}:")
-        found = [c for c in claims if c["section"] == f"swot:{quadrant}"]
+    for group, heading in groups.items():
+        print(f"\n{heading}:")
+        found = [c for c in claims if c["section"] == f"{prefix}:{group}"]
         if not found:
             print("  No supported items")
         for claim in found:
@@ -105,11 +106,15 @@ def show(connection, run_id: int) -> bool:
         print("No saved analysis for this crawl.")
         return False
     show_profile(connection, profile_analysis)
-    swot_analysis = store.latest(connection, run_id, "swot")
-    if swot_analysis:
-        show_swot(connection, swot_analysis, profile_analysis)
-    else:
-        print("\nSWOT: not analyzed yet.")
+    for kind, title, groups in (
+        ("swot", "SWOT", {q: q.title() for q in swot.QUADRANTS}),
+        ("insights", "Business insights", insights.CATEGORIES),
+    ):
+        analysis = store.latest(connection, run_id, kind)
+        if analysis:
+            show_reasoned(connection, analysis, profile_analysis, title, kind, groups)
+        else:
+            print(f"\n{title}: not analyzed yet.")
     print("\nStatements are AI-written. Matching quotes and wording do not prove that a "
           "statement is true or means the same as its source.")
     return True

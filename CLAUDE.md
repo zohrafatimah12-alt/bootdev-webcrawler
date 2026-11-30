@@ -12,9 +12,10 @@ Current progress lives in [PROJECT_STATUS.md](PROJECT_STATUS.md). Read it first.
 
 ```bash
 uv sync                                   # install dependencies
-uv run -m unittest -v                     # all tests (crawler + BizLens)
+uv run python -m tests.run_offline        # all tests, outside network refused
+uv run -m bizlens.dbtool check|backup|restore BACKUP --to NEW
 uv run main.py URL max_concurrency max_pages   # original CLI crawler -> report.json
-uv run -m bizlens.web.app                 # web UI on http://127.0.0.1:8000
+uv run -m bizlens.web.app                 # dashboard on http://127.0.0.1:8000
 uv run -m bizlens.web.app --port 8080     # other port
 uv run -m bizlens.collector URL           # safe crawl -> data/bizlens.db
 #   options: --max-pages 20 --concurrency 3 --delay 0.5 --extra URL --db PATH
@@ -22,11 +23,12 @@ uv run -m bizlens.analyze                 # preview the company request
 uv run -m bizlens.analyze --show-payload  # print exactly what would be sent
 uv run -m bizlens.analyze --live          # ONE real request: overview, business, products
 uv run -m bizlens.analyze --swot [--live] # preview, or ONE real request: SWOT
+uv run -m bizlens.analyze --insights [--live]   # same for business insights
 uv run -m bizlens.analyze --show          # saved results (free; also --history)
 uv run -m bizlens.analyze --recheck       # re-screen saved results offline (free)
 uv run -m bizlens.analyze --review ID --decision approve|reject
 #   --company DOMAIN picks a company; --run ID picks a crawl
-uv run -m bizlens.competitors leads|add|confirm|remove|list --company DOMAIN
+uv run -m bizlens.competitors leads|add|confirm|reject|remove|list --company DOMAIN
 ```
 
 Run all commands from the repository root.
@@ -41,7 +43,8 @@ bizlens/
   robots.py                         RFC 9309 robots.txt matching
   collector.py                      SafeCrawler(AsyncCrawler) and CLI
   extract.py                        page text, link cleaning, page types
-  db.py, schema.sql                 SQLite storage and upgrades (schema version 3)
+  db.py, schema.sql                 SQLite storage, verified backups, upgrades (schema 5)
+  dbtool.py                         check, backup, restore (never overwrites)
   config.py                         .env settings
   analyze.py                        analysis CLI; make_provider() picks the provider
   analysis/provider.py              provider interface and errors
@@ -55,20 +58,24 @@ bizlens/
   analysis/store.py, view.py        history and offline display
   analysis/competitors.py           user entries and comparison-wording leads
   competitors.py                    competitor CLI (no AI, no network)
-  web/app.py                        aiohttp web server
-  web/static/index.html             landing page content
-  web/static/css/styles.css         design tokens, layout, responsive rules
-  web/static/js/app.js              menu, URL form, card carousel
-  web/static/js/art.js              inline SVG product artwork
-  web/static/img/                   decorative SVG assets
+  research.py                       queries and report view model
+  compare.py                        two-company comparison (no AI, no scores)
+  datasets.py, charts.py            Pandas/SQL datasets, Plotly figures
+  export.py                         JSON and CSV zip (HTML is a template)
+  analysis/reasoned.py              shared checks for SWOT and insights
+  analysis/insights.py              business insights prompt
+  web/app.py                        routes (aiohttp + Jinja2)
+  web/security.py                   host check, CSRF, headers
+  web/jobs.py                       one background job at a time
+  web/templates/                    dashboard pages and export
+  web/static/css/tokens.css         shared design tokens
+  web/static/css/styles.css         landing page
+  web/static/css/dashboard.css      workspace
+  web/static/                       landing page, JavaScript, img/arcs.svg
+docs/                               USER_GUIDE.md, OPERATIONS.md
 tests/                              BizLens tests
 data/                               local databases and exports (gitignored)
 ```
-
-Planned modules, added in their phase (do not create empty placeholders):
-`datasets.py`,
-`charts.py` (Phase 5); `export.py` (Phase 7). The web UI is not connected to the
-collector yet.
 
 ## Architecture
 
@@ -79,14 +86,18 @@ analysis -> Pandas datasets -> web pages, Plotly charts and exports.
   `normalize_url`, `extract_page_data` and the parent's state; it overrides
   `__aenter__`, `get_html`, `add_page_visit` and `crawl` (own priority queue).
   `max_pages` counts saved pages; attempts are capped at three times that.
-- **Database (SQLite):** `companies`, `crawl_runs`, `pages`, `sources`, `claims`,
-  `claim_evidence`, `products`, `competitors`, `comparison_metrics`, `reports`.
+- **Database (SQLite):** `companies`, `crawl_runs`, `pages`, `sources`,
+  `analyses`, `claims`, `claim_evidence`, `claim_basis`, `review_events`,
+  `rejected_items`, `products`, `competitors`, `collection_attempts`,
+  `fetch_failures`; `reports` and `comparison_metrics` are legacy or unused.
+- **A research version** is a saved `profile` analysis. Never edit old ones.
 - **Data:** Pandas, NumPy, SQL, Plotly.
-- **Web:** the approved plan named FastAPI + Jinja2. Phase 1 is a static page, so
-  it uses the already-installed `aiohttp.web`. Revisit in Phase 5; stay on aiohttp
-  unless there is a concrete need.
-- **Screens:** Home, Overview, Business Model, Products, SWOT & Insights,
-  Competitors, Compare, Evidence, Export (HTML, JSON, CSV, print-to-PDF).
+- **Web:** aiohttp (kept instead of FastAPI) with Jinja2. Server-rendered; a
+  little plain JavaScript for charts and job progress. Plotly.js is served from
+  the installed `plotly` package.
+- **Screens:** landing, dashboard, overview, products, business model, SWOT,
+  insights, competitors, comparison, evidence, history, saved reports/exports,
+  settings, analysis preview, job progress.
 - **Analysis engine:** Google Gemini **free tier** (user's decision; replaces the
   earlier Claude proposal). No Claude API.
 
@@ -122,9 +133,10 @@ analysis -> Pandas datasets -> web pages, Plotly charts and exports.
   means no restrictions. Do not use `urllib.robotparser` (no wildcards on 3.13).
 - Identify honestly as `BizLensBot`. Never imitate a browser to get past a block.
 - `SafetyPolicy.test_exceptions` is for tests only; never expose it to users.
-- Known limit: response size is checked after decompression, chunk by chunk.
-- Review these rules again before the web UI is allowed to start crawls or the
-  app is exposed beyond localhost (add per-user rate limits then).
+- Response size is limited after decompression, which the collector does itself
+  with a bounded decoder (`auto_decompress=False`).
+- Before exposing the app beyond localhost, complete the list in
+  `docs/OPERATIONS.md` (it has no authentication).
 
 ## AI rules (non-negotiable)
 
@@ -182,35 +194,72 @@ analysis -> Pandas datasets -> web pages, Plotly charts and exports.
 - Competitors come from the user or from quoted comparison wording. No model
   memory, no paid search. Candidates are hypotheses until the user confirms.
 
+## Web rules (do not weaken)
+
+- Local only: loopback hosts, no login. Do not allow other `--host` values or
+  deploy without adding authentication, per-user limits and a new review.
+- Keep the Host check (DNS rebinding), CSRF token plus Origin/Sec-Fetch-Site
+  checks on every POST, the CSP (no inline scripts) and
+  `Referrer-Policy: same-origin` (`no-referrer` breaks form Origin headers).
+- GET never changes research data or sends anything (competitor listing only
+  records which candidates have been collected). Only
+  `POST /c/{domain}/analyze` can reach Gemini: it needs ready settings, the
+  consent box and the hash of the previewed request. UI tests must inject a fake
+  or refusing provider.
+- Jinja autoescape stays on; never use `|safe`. Links go through `safe_url`.
+  CSV cells that look like formulas are prefixed.
+- Never show, accept or edit the API key in the browser.
+- Unavailable data reads "Not analyzed yet", "Not found" or "Not verified",
+  never zero. Do not chart a company that has not been analyzed.
+- Charts describe the research (statuses, coverage, pages), never invented
+  company metrics. A chart without enough data returns a reason, not zeros.
+- **Only the user verifies.** Automatic labels display as "Unverified". Keep
+  `review_events`; carry a decision only when section, statement and all quotes
+  are identical, within one company.
+- Filter every query by company. The `evidence_same_company` trigger is a
+  backstop, not a replacement.
+- Prices are compared only from pricing statements the user verified.
+- Sending needs consent, the preview hash and a one-use nonce.
+- Collector reads with `auto_decompress=False` and limits decompressed bytes. Validate any new series colours for colour-blind safety and
+  keep a table view.
+- Comparisons never score or rank. Unconfirmed or rejected pairs say so.
+- Insights follow the SWOT rules; risks, growth and limitations are always
+  hypotheses; unsupported financial or market terms are rejected.
+
+## Database rules
+
+- Bump `SCHEMA_VERSION`, freeze the old schema in `tests/fixtures/`, upgrade in
+  one transaction, never delete rows to make a constraint fit, and test failure.
+- `db.connect` must not write to an up-to-date database.
+- Never delete or overwrite databases or backups. Restore only to new files.
+- Browser tests use a copy of the database with a refusing provider.
+
 ## Coding rules
 
 - Do not delete, replace or rewrite `crawl.py`, `main.py` or `json_report.py`.
   Extend through subclassing in `bizlens/`. Keep the CLI behaviour unchanged.
 - Python >= 3.13, type hints, `unittest`. Add tests with each phase.
 - Reuse installed packages. Justify every new dependency; pin it in `pyproject.toml`.
-- No front-end build step. Plain HTML, CSS and JavaScript.
+- No front-end build step. Jinja templates, plain CSS and JavaScript.
 - Insert crawled text into pages with escaping / `textContent`, never `innerHTML`.
-  (`art.js` uses `innerHTML` only for its own constant strings.)
+
 - Work one phase at a time. Test, report, then wait for the user's review.
 - Never claim something works or is deployed without verifying it.
 - Do not commit or push unless the user asks.
 
-## Design system
+## Design system (approved 2026-11-30; replaces the earlier Omotive design)
 
-Reference: "Website design for AI Researching Tool for Business Analysis" by
-Omotive, https://dribbble.com/shots/26425819 . It shows a landing page only, at
-1024px wide; dashboard screens and mobile layouts are our adaptation. Artwork is
-recreated in CSS/SVG. Do not copy the designer's files, logos, photo or
-testimonials. Keep the footer credit.
-
-- **Units:** at desktop widths `1rem` = 10px of the 1024px reference. It scales
-  with the viewport up to 14.0625px (a 1440px layout). At 820px and below it is
-  fixed at 10px and sections stack.
-- **Artwork:** `art.js` draws in reference pixels inside SVG `viewBox`es, so it
-  scales without extra CSS.
-- **Colours:** background `#010626`; pink `#f0489e`, violet `#8f6fd8`, blue
-  `#3b86f6`, cyan `#8fe9ff`. Tokens are at the top of `styles.css`.
-- **Type:** Urbanist (headings), General Sans (body), identified by eye. Loaded
-  from Google Fonts and Fontshare, with system fallbacks.
-- **Copy:** only describe unfinished features as part of a preview. No customer
-  logos, testimonials, trial offers or metrics.
+- **Website (Group A):** QClay "Data Analytics Website" 26366960 (plum-black
+  hero, magenta beams and arcs, centred headline, pill nav, glass chips) and
+  Resona 27815098 (off-white editorial layout, mono eyebrows, deep-plum pill
+  buttons, soft lilac panel).
+- **Data (Group B):** Quantix 27011214 (calm navy panel, muted accent word),
+  tubik 26822043 and 26818093 (charcoal band, serif display, mono metadata,
+  breadcrumbs, file cards with status words), Pennaweir 27911292 (numbered
+  tiles, one-square-per-item grid, step lists).
+- Only still frames were viewed. Do not use the excluded Omotive reference.
+  `static/js/art.js` and `static/img/squares.svg` are unused leftovers of it.
+- Tokens: `static/css/tokens.css`. Fonts: Outfit, Inter, Newsreader, IBM Plex
+  Mono (Google Fonts). All artwork is original; never copy the designers' assets,
+  figures, scores or testimonials.
+- Copy describes only what exists. No invented metrics, logos or customers.

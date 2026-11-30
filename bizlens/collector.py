@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import heapq
 import sys
+import zlib
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -43,6 +44,8 @@ MAX_QUERY_VARIANTS = 5
 QUERY_PENALTY = 10   # ?page=2 and similar wait until plain pages are done
 MAX_RATE_LIMITS = 3
 THIN_TEXT_CHARS = 200
+ENCODINGS = {"": None, "identity": None, "gzip": 16 + zlib.MAX_WBITS,
+             "x-gzip": 16 + zlib.MAX_WBITS, "deflate": zlib.MAX_WBITS}
 
 
 def utc_now() -> str:
@@ -151,7 +154,8 @@ class SafeCrawler(AsyncCrawler):
             connector=aiohttp.TCPConnector(resolver=resolver, limit=self.max_concurrency),
             timeout=aiohttp.ClientTimeout(total=self.timeout),
             cookie_jar=aiohttp.DummyCookieJar(),
-            headers={"User-Agent": USER_AGENT},
+            headers={"User-Agent": USER_AGENT, "Accept-Encoding": "gzip, deflate"},
+            auto_decompress=False,   # see _read_limited
             trust_env=False,   # a proxy would bypass the address checks
         )
         return self
@@ -166,11 +170,25 @@ class SafeCrawler(AsyncCrawler):
             self._next_request = loop.time() + max(self.delay, minimum_delay)
 
     async def _read_limited(self, response, limit: int) -> tuple[bytes, bool]:
+        """Read at most `limit` bytes, counted after decompression. Decompression
+        is done here so a small compressed reply cannot expand without bound."""
+        encoding = response.headers.get("Content-Encoding", "").strip().lower()
+        if encoding not in ENCODINGS:
+            raise FetchError("unsupported_encoding", encoding)
+        window = ENCODINGS[encoding]
+        decoder = zlib.decompressobj(window) if window else None
         body = bytearray()
-        async for chunk in response.content.iter_chunked(16_384):
-            body.extend(chunk)
-            if len(body) > limit:
-                return bytes(body[:limit]), True
+        received = 0
+        try:
+            async for chunk in response.content.iter_chunked(16_384):
+                received += len(chunk)
+                if decoder:
+                    chunk = decoder.decompress(chunk, limit + 1 - len(body))
+                body.extend(chunk)
+                if len(body) > limit or received > limit:
+                    return bytes(body[:limit]), True
+        except zlib.error as error:
+            raise FetchError("bad_encoding", str(error)) from error
         return bytes(body), False
 
     async def _request(

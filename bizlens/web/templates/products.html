@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% import "macros.html" as m %}
+{% block heading %}Products and services{% endblock %}
+{% block content %}
+{% set back = '/c/' ~ (report.company.domain|urlencode) ~ '/products?' ~ scope %}
+{% if not report.products %}
+{{ m.empty_state('Not analyzed yet' if not report.profile else 'No product passed the checks', 'Products appear here only when their names and statements are supported by collected pages.', '/c/' ~ (report.company.domain|urlencode) ~ '/analyze?' ~ scope, 'Preview analysis') }}
+{% else %}
+<section class="card"><header class="tile-head"><h2>Product research map</h2><span class="tile-no">{{ report.products|length }} products</span></header>
+  <p class="muted">Which topics have saved statements. Select a cell to read them. This shows research, not product quality.</p>
+  <div class="table-wrap" tabindex="0"><table class="matrix"><thead><tr><th scope="col">Product</th>{% for f in report.products[0].fields %}<th scope="col">{{ f.title }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for p in report.products %}{% set n = loop.index %}<tr><th scope="row"><a href="#product-{{ n }}">{{ p.name }}</a></th>
+    {% for f in p.fields %}<td>{% if f.claims %}<a class="cell cell-found" href="#field-{{ f.section|replace(':','-')|replace(' ','-') }}" data-tip="{{ p.name }} · {{ f.title }}: {{ f.claims|length }} statement(s)">{{ f.claims|length }}<span class="sr-only"> statements</span></a>{% else %}<span class="cell cell-{{ f.state }}">{{ {'not_analyzed':'Not analyzed','not_found':'Not found','not_verified':'Not verified'}[f.state] }}</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+</section>
+{{ m.filter_bar(filters, wanted, back) }}
+<nav class="chips" aria-label="Jump to product">{% for p in report.products %}<a href="#product-{{ loop.index }}">{{ p.name }}</a>{% endfor %}</nav>
+{% for p in report.products %}
+<section class="product" id="product-{{ loop.index }}">
+  <header class="tile-head"><h2>{{ p.name }}</h2><span class="tile-no">{{ "%02d"|format(loop.index) }}</span></header>
+  {% if p.price %}<p class="price"><span class="mono-label">Source price text</span>“{{ p.price.price }}”<small>Currency: {{ p.price.price_currency or 'unclear' }} · Period: {{ p.price.price_unit or 'unclear' }} · May vary by region · Check the pricing statement's verification state</small></p>{% endif %}
+  <div class="grid">{% for f in p.fields %}{{ m.field(f, wanted, csrf, back) }}{% endfor %}</div>
+</section>
+{% endfor %}
+{% endif %}
+{{ m.rejected_list(report.rejected|selectattr('section', 'startingwith', 'product:')|list) }}
+{% endblock %}

@@ -1,0 +1,9 @@
+<section class="card"><h2>Analysis attempts</h2>
+{% if not analyses %}<p class="empty">Not analyzed yet.</p>{% else %}
+<div class="table-wrap" tabindex="0"><table><thead><tr><th scope="col">#</th><th scope="col">Company</th><th scope="col">Step</th><th scope="col">Engine</th><th scope="col">When (UTC)</th><th scope="col">Result</th><th scope="col">Accepted</th><th scope="col">Rejected</th></tr></thead><tbody>
+{% for a in analyses %}<tr><td>{{ a.id }}</td><td><a href="/c/{{ a.domain|urlencode }}/overview{% if a.kind == 'profile' and a.status == 'saved' %}?version={{ a.id }}{% else %}?run={{ a.crawl_run_id }}{% endif %}">{{ a.name or a.domain }}</a></td><td>{{ a.kind }}</td><td>{{ a.engine }}</td><td>{{ a.created_at[:16].replace('T',' ') }}</td><td>{{ a.status.replace('_',' ') }}{% if a.error %}<small>{{ a.error[:300] }}</small>{% endif %}</td><td>{{ a.accepted }}</td><td>{{ a.rejected }}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}</section>
+<section class="card"><h2>Saved website collections</h2>
+<div class="table-wrap" tabindex="0"><table><thead><tr><th scope="col">#</th><th scope="col">Website</th><th scope="col">When (UTC)</th><th scope="col">Status</th><th scope="col">Pages</th><th scope="col">Failed requests</th></tr></thead><tbody>
+{% for r in runs %}<tr><td>{{ r.id }}</td><td><a href="/c/{{ r.domain|urlencode }}/overview?run={{ r.id }}">{{ r.domain }}</a></td><td>{{ r.finished_at[:16].replace('T',' ') }}</td><td>{{ r.status }}</td><td>{{ r.pages }}</td><td>{{ r.failures }}</td></tr>{% endfor %}
+</tbody></table></div></section>

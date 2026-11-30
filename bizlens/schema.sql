@@ -1,4 +1,5 @@
--- BizLens AI schema, version 3 (analysis history, review status, SWOT links).
+-- BizLens AI schema, version 5 (review history, collection records, isolation
+-- guards and indexes).
 -- Older databases are upgraded by bizlens/db.py, which backs them up first.
 
 CREATE TABLE IF NOT EXISTS companies (
@@ -66,7 +67,7 @@ CREATE TABLE IF NOT EXISTS fetch_failures (
 CREATE TABLE IF NOT EXISTS analyses (
     id             INTEGER PRIMARY KEY,
     crawl_run_id   INTEGER NOT NULL REFERENCES crawl_runs(id) ON DELETE CASCADE,
-    kind           TEXT NOT NULL CHECK (kind IN ('profile', 'swot')),
+    kind           TEXT NOT NULL CHECK (kind IN ('profile', 'swot', 'insights')),
     engine         TEXT NOT NULL,
     created_at     TEXT NOT NULL,
     status         TEXT NOT NULL CHECK (status IN ('saved', 'no_accepted', 'failed')),
@@ -138,7 +139,7 @@ CREATE TABLE IF NOT EXISTS competitors (
     company_id            INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
     competitor_company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL,
     name                  TEXT NOT NULL,
-    status                TEXT NOT NULL CHECK (status IN ('hypothesis', 'user_confirmed')),
+    status                TEXT NOT NULL CHECK (status IN ('hypothesis', 'user_confirmed', 'user_rejected')),
     url                   TEXT,
     origin                TEXT NOT NULL DEFAULT 'user' CHECK (origin IN ('user', 'source_lead')),
     excerpt               TEXT,
@@ -170,6 +171,44 @@ CREATE INDEX IF NOT EXISTS idx_pages_run ON pages(crawl_run_id);
 CREATE INDEX IF NOT EXISTS idx_claims_run ON claims(crawl_run_id);
 CREATE INDEX IF NOT EXISTS idx_evidence_claim ON claim_evidence(claim_id);
 
-CREATE INDEX IF NOT EXISTS idx_claims_analysis ON claims(analysis_id);
+-- Every decision the user makes about a claim, oldest first.
+CREATE TABLE IF NOT EXISTS review_events (
+    id         INTEGER PRIMARY KEY,
+    claim_id   INTEGER NOT NULL REFERENCES claims(id) ON DELETE CASCADE,
+    decision   TEXT CHECK (decision IN ('approved', 'rejected')),  -- NULL = cleared
+    previous   TEXT CHECK (previous IN ('approved', 'rejected')),
+    note       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
 
-PRAGMA user_version = 3;
+CREATE TABLE IF NOT EXISTS collection_attempts (
+    id            INTEGER PRIMARY KEY,
+    requested_url TEXT NOT NULL,
+    domain        TEXT NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN (
+        'running', 'saved', 'failed', 'cancelled', 'interrupted')),
+    message       TEXT NOT NULL DEFAULT '',
+    started_at    TEXT NOT NULL,
+    finished_at   TEXT,
+    crawl_run_id  INTEGER REFERENCES crawl_runs(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_claims_analysis ON claims(analysis_id);
+CREATE INDEX IF NOT EXISTS idx_runs_company ON crawl_runs(company_id);
+CREATE INDEX IF NOT EXISTS idx_analyses_run ON analyses(crawl_run_id, kind, status);
+CREATE INDEX IF NOT EXISTS idx_rejected_analysis ON rejected_items(analysis_id);
+CREATE INDEX IF NOT EXISTS idx_review_claim ON review_events(claim_id);
+CREATE UNIQUE INDEX IF NOT EXISTS unique_evidence
+    ON claim_evidence(claim_id, source_id, excerpt);
+
+-- One company's pages can never support another company's claim.
+CREATE TRIGGER IF NOT EXISTS evidence_same_company
+BEFORE INSERT ON claim_evidence
+WHEN (SELECT company_id FROM sources WHERE id = NEW.source_id) IS NOT
+     (SELECT r.company_id FROM claims c JOIN crawl_runs r ON r.id = c.crawl_run_id
+      WHERE c.id = NEW.claim_id)
+BEGIN
+    SELECT RAISE(ABORT, 'evidence belongs to a different company');
+END;
+
+PRAGMA user_version = 5;

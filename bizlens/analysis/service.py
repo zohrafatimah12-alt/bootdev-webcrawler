@@ -2,7 +2,7 @@
 
 import sqlite3
 
-from bizlens.analysis import profile, prompts, store, swot
+from bizlens.analysis import insights, profile, prompts, reasoned, store, swot
 from bizlens.analysis.evidence import support_gaps
 from bizlens.analysis.models import Claim, Evidence, Product, Report
 from bizlens.analysis.prompts import SourcePage
@@ -36,18 +36,28 @@ def profile_request(connection, run_id: int):
     return pages, (prompts.SYSTEM, prompts.build_prompt(pages), prompts.SCHEMA)
 
 
-def swot_request(connection, run_id: int):
+# Second-step analyses reason from reviewed claims, never from raw pages.
+REASONED = {"swot": swot, "insights": insights}
+
+
+def reasoned_request(connection, run_id: int, kind: str):
+    module = REASONED[kind]
     base = store.latest(connection, run_id, "profile")
     if base is None:
         raise ProviderError("Run the company analysis first. No request was sent.")
-    claims = swot.usable_claims(store.load_claims(connection, base["id"]))
-    if len(claims) < swot.MIN_CLAIMS:
+    claims = reasoned.usable_claims(store.load_claims(connection, base["id"]))
+    if len(claims) < reasoned.MIN_CLAIMS:
         raise ProviderError(
-            f"SWOT needs at least {swot.MIN_CLAIMS} reviewed claims; there are "
-            f"{len(claims)}. Review flagged claims with --show and --review. "
+            f"This step needs at least {reasoned.MIN_CLAIMS} reviewed claims; there are "
+            f"{len(claims)}. Review flagged claims first, or run a new company analysis. "
             "No request was sent.")
-    request = (swot.SYSTEM, swot.build_prompt(claims, prompts.redact_contacts), swot.SCHEMA)
+    request = (module.SYSTEM, reasoned.build_prompt(claims, prompts.redact_contacts),
+               module.SCHEMA)
     return base["id"], claims, request
+
+
+def swot_request(connection, run_id: int):
+    return reasoned_request(connection, run_id, "swot")
 
 
 def _run(connection, run_id: int, kind: str, version: str, provider: AnalysisProvider,
@@ -79,11 +89,17 @@ def analyze_run(connection, run_id: int, provider: AnalysisProvider) -> Report:
                 lambda data: profile.verify(data, pages))
 
 
-def analyze_swot(connection, run_id: int, provider: AnalysisProvider) -> Report:
-    base_id, claims, request = swot_request(connection, run_id)
+def analyze_reasoned(connection, run_id: int, kind: str,
+                     provider: AnalysisProvider) -> Report:
+    module = REASONED[kind]
+    base_id, claims, request = reasoned_request(connection, run_id, kind)
     name = company_name(connection, run_id)
-    return _run(connection, run_id, "swot", swot.PROMPT_VERSION, provider, request,
-                lambda data: swot.verify(data, claims, name), based_on=base_id)
+    return _run(connection, run_id, kind, module.PROMPT_VERSION, provider, request,
+                lambda data: module.verify(data, claims, name), based_on=base_id)
+
+
+def analyze_swot(connection, run_id: int, provider: AnalysisProvider) -> Report:
+    return analyze_reasoned(connection, run_id, "swot", provider)
 
 
 def recheck(connection: sqlite3.Connection, run_id: int) -> tuple[int, list[Claim]]:
@@ -134,11 +150,20 @@ def recheck(connection: sqlite3.Connection, run_id: int) -> tuple[int, list[Clai
     return analysis_id, flagged
 
 
-def review_claim(connection: sqlite3.Connection, claim_id: int, approve: bool) -> None:
-    """Record the user's judgement. The automatic label is kept."""
+def review_claim(connection: sqlite3.Connection, claim_id: int,
+                 approve: bool | None, note: str = "") -> None:
+    """Record the user's judgement (None clears it) and keep the history.
+
+    Only the user can make a claim "verified". The automatic label is kept.
+    """
+    decision = None if approve is None else ("approved" if approve else "rejected")
     with connection:
-        changed = connection.execute(
-            "UPDATE claims SET human_review = ? WHERE id = ? AND label = 'needs_review'",
-            ("approved" if approve else "rejected", claim_id)).rowcount
-    if not changed:
-        raise ProviderError(f"Claim {claim_id} is not a claim that needs review.")
+        row = connection.execute(
+            "SELECT label, human_review FROM claims WHERE id = ?", (claim_id,)).fetchone()
+        if row is None or row["label"] in ("not_found", "not_verified"):
+            raise ProviderError(f"Claim {claim_id} is not a statement that can be reviewed.")
+        if row["human_review"] == decision:
+            return
+        connection.execute(
+            "UPDATE claims SET human_review = ? WHERE id = ?", (decision, claim_id))
+        store.record_review(connection, claim_id, decision, row["human_review"], note)

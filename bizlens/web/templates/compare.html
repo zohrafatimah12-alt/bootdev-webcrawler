@@ -1,0 +1,35 @@
+{% extends "base.html" %}{% import "macros.html" as m %}
+{% block title %}Compare{% endblock %}
+{% block content %}
+<section class="calm"><p class="mono-label">Side by side</p><h1>Compare what the research <em>actually says</em></h1><p>Two to four companies. No scores, no winner, and gaps stay visible.</p></section>
+<form class="card form-row" method="get" action="/compare">
+  {% for key, label in [('a','First company'),('b','Second company'),('c','Third (optional)'),('d','Fourth (optional)')] %}{% set value = chosen[loop.index0] if chosen|length > loop.index0 else '' %}
+  <label>{{ label }}<select name="{{ key }}" {% if loop.index <= 2 %}required{% endif %}><option value="">Choose…</option>
+    {% for c in companies %}<option value="{{ c.domain }}" {% if c.domain == value %}selected{% endif %}>{{ c.name or c.domain }} ({{ c.domain }})</option>{% endfor %}</select></label>
+  {% endfor %}
+  <button class="btn" type="submit">Compare</button>
+</form>
+{% if companies|length < 2 %}<p class="card empty">Comparison needs two collected companies. <a href="/research">Collect another website</a>.</p>{% endif %}
+{% if error %}<p class="banner banner-warn" role="alert">{{ error }}</p>{% endif %}
+{% if result %}
+{% for r in result.relations %}<p class="banner {{ 'banner-warn' if r.status != 'confirmed' }}"><strong>{{ result.labels[0] }} and {{ r.with }}:</strong> {{ r.message }}</p>{% endfor %}
+<section class="card"><h2>Summary</h2>{% for line in result.summary %}<p>{{ line }}</p>{% endfor %}
+  <details><summary>What is missing, by company</summary>{% for company in result.missing %}<h3>{{ company.label }}</h3>{% if company['items'] %}<ul>{% for i in company['items'] %}<li>{{ i }}</li>{% endfor %}</ul>{% else %}<p>Every dimension has a saved statement.</p>{% endif %}{% endfor %}</details></section>
+{% for c in charts %}{{ m.chart(c, loop.index) }}{% endfor %}
+<nav class="chips" aria-label="Show one dimension" data-dimensions><button type="button" class="active" data-dimension="" aria-pressed="true">All dimensions</button>{% for row in result.rows %}<button type="button" data-dimension="{{ row.key }}" aria-pressed="false">{{ row.title }}</button>{% endfor %}</nav>
+<div class="compare" style="--companies: {{ result.labels|length }}">
+  <div class="compare-head" aria-hidden="true"><span>Dimension</span>{% for l in result.labels %}<strong>{{ l }}</strong>{% endfor %}</div>
+  {% for row in result.rows %}
+  <section class="compare-row" data-row="{{ row.key }}">
+    <h3>{{ row.title }}{% if row.note %}<small>{{ row.note }}</small>{% endif %}</h3>
+    {% for cell in row.cells %}
+    <div class="compare-cell"><p class="cell-company">{{ result.labels[loop.index0] }}</p>
+      {% for c in cell.claims %}{{ m.claim_card(c, '', '') }}{% endfor %}
+      {% if not cell.claims %}<p class="empty empty-{{ cell.state }}">{{ cell.message }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </section>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

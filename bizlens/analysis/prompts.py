@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from bizlens.extract import classify_page
 
-PROMPT_VERSION = "phase4-profile-1"
+PROMPT_VERSION = "phase8-profile-1"
 
 # Best sources first. Legal, careers and blog pages are not sent.
 TYPE_ORDER = ("home", "about", "pricing", "products", "partners", "investors",
@@ -29,17 +29,20 @@ OVERVIEW_FIELDS = {
     "value_proposition": "Value proposition",
 }
 BUSINESS_FIELDS = {
+    "operations": "How the company operates",
     "value_creation": "How it creates value",
     "revenue_stream": "Revenue streams",
-    "customer_group": "Customer groups",
+    "customer_group": "Customer segments",
     "channels": "Distribution channels",
     "partners": "Business partners",
     "suppliers": "Suppliers",
-    "cost_driver": "Cost drivers",
+    "cost_driver": "Cost structure",
     "model_type": "Business model type",
 }
 PRODUCT_FIELDS = {
     "description": "What it does",
+    "category": "Category",
+    "features": "Main features",
     "users": "Who uses it",
     "benefits": "Main benefits",
     "pricing": "Pricing",

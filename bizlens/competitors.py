@@ -22,14 +22,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m bizlens.competitors", description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["leads", "add", "confirm", "remove", "list"])
+    parser.add_argument("action", choices=["leads", "add", "confirm", "reject", "remove", "list"])
     parser.add_argument("--company", required=True, help="collected domain, e.g. boot.dev")
     parser.add_argument("--name")
     parser.add_argument("--url")
     parser.add_argument("--lead", type=int, help="lead number the name comes from")
     parser.add_argument("--db", default=str(db.DEFAULT_DB))
     args = parser.parse_args(argv)
-    if args.action in ("add", "confirm", "remove") and not args.name:
+    if args.action in ("add", "confirm", "reject", "remove") and not args.name:
         parser.error("--name is required")
     if not Path(args.db).is_file():
         print(f"No database at {args.db}. First run: uv run -m bizlens.collector URL")
@@ -54,16 +54,17 @@ def main(argv: list[str] | None = None) -> int:
                 lead = leads[args.lead - 1]
             competitors.add(connection, args.company, args.name, args.url, lead)
             print(f"Added {args.name} as a HYPOTHESIS. {NOTE}")
-        elif args.action in ("confirm", "remove"):
+        elif args.action in ("confirm", "reject", "remove"):
             competitors.change(connection, args.company, args.name, args.action)
-            print(f"{args.action.title()}ed {args.name}. {NOTE}")
+            done = {"confirm": "Confirmed", "reject": "Rejected", "remove": "Removed"}
+            print(f"{done[args.action]} {args.name}. {NOTE}")
         else:
             rows = competitors.listing(connection, args.company)
             if not rows:
                 print("No competitors listed.")
             for row in rows:
-                status = ("Confirmed by you" if row["status"] == "user_confirmed"
-                          else "Hypothesis")
+                status = {"user_confirmed": "Confirmed by you",
+                          "user_rejected": "Rejected by you"}.get(row["status"], "Hypothesis")
                 print(f"{row['name']} [{status}] {row['url'] or '(no address)'}")
                 if row["excerpt"]:
                     print(f'   lead: "{row["excerpt"]}" {row["source_url"]}')

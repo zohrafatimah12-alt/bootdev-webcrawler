@@ -1,0 +1,29 @@
+{% extends "base.html" %}{% import "macros.html" as m %}
+{% block heading %}Business model{% endblock %}
+{% block content %}
+{% set back = '/c/' ~ (report.company.domain|urlencode) ~ '/business?' ~ scope %}
+{% set by = {} %}{% for f in report.business %}{% set _ = by.update({f.key: f}) %}{% endfor %}
+{% if not report.business|selectattr('state', 'ne', 'not_analyzed')|list %}
+<p class="banner">The business model is not analyzed yet for this version. Run a company analysis to fill it in.</p>
+{% endif %}
+<section class="card"><header class="tile-head"><h2>Business model map</h2><span class="tile-no">How the pieces connect</span></header>
+  <p class="muted">Select a block to open its evidence below. The layout is a standard template; it does not claim that any two blocks are linked.</p>
+  <ol class="flow">
+    {% for column, keys in [('Who it works with', ['partners','suppliers']), ('How it works', ['operations','cost_driver']), ('Value it creates', ['value_creation','model_type']), ('How it reaches people', ['channels','customer_group']), ('How it earns', ['revenue_stream'])] %}
+    <li><p class="mono-label">{{ "%02d"|format(loop.index) }} {{ column }}</p>
+      {% for key in keys %}{% set f = by[key] %}<a class="node {{ 'node-found' if f.claims else 'node-empty' }}" href="#field-business-{{ key }}"><strong>{{ f.title }}</strong><span>{% if f.claims %}{{ f.claims|length }} statement{{ 's' if f.claims|length != 1 }}{% else %}{{ f.message }}{% endif %}</span></a>{% endfor %}
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+<section class="card"><header class="tile-head"><h2>Revenue streams</h2><span class="tile-no">Evidence list</span></header>
+  <p class="empty chart-empty"><strong>No revenue chart.</strong> {{ revenue_reason }}</p>
+  {% if by.revenue_stream.claims %}<ol class="stream-list">{% for c in by.revenue_stream.claims %}<li><span class="tile-no">{{ "%02d"|format(loop.index) }}</span><p>{{ c.statement }}</p>{{ m.badge(c) }}<a href="#claim-{{ c.id }}">{{ c.evidence|length }} quote(s)</a></li>{% endfor %}</ol>
+  {% else %}<p class="empty empty-{{ by.revenue_stream.state }}">{{ by.revenue_stream.message }}</p>{% endif %}
+</section>
+{{ m.filter_bar(filters, wanted, back) }}
+<div class="grid">{% for f in report.business %}{{ m.field(f, wanted, csrf, back) }}{% endfor %}</div>
+{% if wanted and not (report.business|map(attribute='claims')|sum(start=[])|selectattr_status(wanted)) %}<p class="card empty">No business model statements have this status.</p>{% endif %}
+<p class="muted">Revenue amounts, market share and profitability are never estimated. A listed price does not show how much revenue it brings in.</p>
+{{ m.rejected_list(report.rejected|selectattr('section', 'startingwith', 'business:')|list) }}
+{% endblock %}

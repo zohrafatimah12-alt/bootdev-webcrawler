@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block heading %}Research history{% endblock %}
+{% block content %}
+<section class="card"><header class="tile-head"><h2>Version timeline</h2><span class="tile-no">{{ report.versions|length }} saved</span></header>
+<p class="muted">Each saved company analysis is a version. Nothing is overwritten, and opening a version sends nothing to any AI service.</p>
+{% if not report.versions %}<p class="empty">No saved versions yet. Run an analysis to create the first one.</p>{% endif %}
+<ol class="timeline">
+{% for v in report.versions|reverse %}
+  <li {% if report.version and v.id == report.version.id %}class="current"{% endif %}><div><strong>Version {{ v.number }}</strong>{% if loop.first %} <span class="badge v-unverified">Latest</span>{% endif %}
+    <p class="mono">Analyzed {{ v.created_at[:16].replace('T',' ') }} · collected {{ v.collected_at[:16].replace('T',' ') }} UTC</p>
+    <p class="muted">{{ 'Offline re-check of an earlier version' if v.engine == 'python-recheck' else v.engine }}</p></div>
+    <a class="btn btn-small btn-line" href="/c/{{ report.company.domain|urlencode }}/overview?version={{ v.id }}">Open version {{ v.number }}</a></li>
+{% endfor %}
+</ol></section>
+{% if report.versions|length > 1 %}
+<section class="card"><h2>Compare two versions</h2>
+<form class="form-row" method="get" action="/c/{{ report.company.domain|urlencode }}/diff">
+  {% for key, label, chosen in [('old','Earlier version', report.versions[-2].id), ('new','Later version', report.versions[-1].id)] %}
+  <label>{{ label }}<select name="{{ key }}">{% for v in report.versions %}<option value="{{ v.id }}" {% if v.id == chosen %}selected{% endif %}>Version {{ v.number }} · {{ v.created_at[:10] }}</option>{% endfor %}</select></label>{% endfor %}
+  <button class="btn" type="submit">Compare versions</button></form></section>
+{% endif %}
+{% include "history_tables.html" %}
+{% endblock %}

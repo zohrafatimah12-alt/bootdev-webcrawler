@@ -1,0 +1,65 @@
+{% extends "base.html" %}{% import "macros.html" as m %}
+{% block title %}Workspace{% endblock %}
+{% block content %}
+<section class="intro">
+  <div><p class="mono-label">Research workspace</p><h1>Understand a company before you trust a summary of it.</h1></div>
+  <p class="intro-side">Add a public company website. BizLens collects its pages first; nothing goes to an AI service until you preview and confirm it.</p>
+</section>
+<section class="stage" aria-labelledby="add-title">
+  <form class="collect" method="post" action="/collect" data-once>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <h2 id="add-title">Add a company</h2>
+    <div class="url-row">
+      <label class="sr-only" for="url">Company website URL</label>
+      <input id="url" name="url" type="text" inputmode="url" required maxlength="2000" placeholder="https://example.com" value="{{ prefill }}">
+      <button class="btn" type="submit">Collect website</button>
+    </div>
+    <details><summary>Collection options</summary>
+      <label>Maximum pages <input name="max_pages" type="number" min="1" max="{{ max_pages }}" value="20"></label>
+      <label>Other official pages, one per line (up to 5)<textarea name="extra" rows="3" placeholder="https://investors.example.com"></textarea></label>
+    </details>
+    <p class="muted">Collection follows robots.txt. Some websites refuse automated visitors; BizLens does not get around that.</p>
+  </form>
+</section>
+
+{{ m.metrics(totals) }}
+
+<section aria-labelledby="companies-title">
+  <header class="tile-head"><h2 id="companies-title">Researched companies</h2><span class="tile-no">{{ companies|length }} of {{ total }}</span></header>
+  {% if total %}
+  <form class="card form-row filters" method="get" action="/research" role="search">
+    <label>Search by name or address<input type="search" name="q" value="{{ query.q }}" maxlength="100"></label>
+    <label>Industry<select name="industry"><option value="">Any</option>{% for i in industries %}<option value="{{ i }}" {% if query.industry == i %}selected{% endif %}>{{ i }}</option>{% endfor %}</select></label>
+    <label>Researched from<input type="date" name="since" value="{{ query.since }}"></label>
+    <label>Researched until<input type="date" name="until" value="{{ query.until }}"></label>
+    <div class="actions"><button class="btn" type="submit">Apply</button><a class="btn btn-line" href="/research">Clear</a></div>
+  </form>
+  <p class="muted small-note">Industry is an AI interpretation from collected pages. Companies without one are hidden when you filter by industry.</p>
+  {% endif %}
+  {% if not total %}{{ m.empty_state('No research yet', 'Enter a company website above to start your first research record.') }}
+  {% elif not companies %}{{ m.empty_state('No company matches', 'Change or clear the filters to see your other research.', '/research', 'Clear filters') }}{% endif %}
+  <div class="company-grid">
+    {% for c in companies %}
+    <article class="company-card">
+      <header><span class="tile-no">{{ "%02d"|format(loop.index) }}</span><span class="status-line">{{ c.analysis_status }}</span></header>
+      <h3><a href="/c/{{ c.domain|urlencode }}/overview">{{ c.name or c.domain }}</a></h3>
+      <p class="mono">{{ c.domain }}</p>
+      <dl><dt>Industry</dt><dd>{{ c.industry|join(', ') if c.industry else 'Not available' }}</dd>
+        <dt>Latest research</dt><dd>{{ c.researched_at[:10] }}</dd>
+        <dt>Collection</dt><dd>{{ c.collection_status|capitalize }} · {{ c.crawls }} saved</dd>
+        <dt>Versions</dt><dd>{{ c.versions }}</dd></dl>
+      <ul class="mini">{% for status, n in c.counts.items() %}<li>{{ n }} · {{ status|status_label }}</li>{% endfor %}</ul>
+      <div class="actions"><a class="btn btn-small" href="/c/{{ c.domain|urlencode }}/overview">Open report</a>
+        <a class="btn btn-small btn-line" href="/c/{{ c.domain|urlencode }}/history">History</a>
+        <form method="post" action="/collect" data-once><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="url" value="{{ c.website_url }}"><input type="hidden" name="max_pages" value="20"><button class="btn btn-small btn-line" type="submit">New version</button></form></div>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% if attempts %}
+<section class="card"><h2>Recent collections that saved nothing</h2>
+<div class="table-wrap" tabindex="0"><table><thead><tr><th scope="col">Address</th><th scope="col">Status</th><th scope="col">What happened</th><th scope="col">Started (UTC)</th></tr></thead><tbody>
+{% for a in attempts %}<tr><td>{{ a.requested_url }}</td><td>{{ a.status }}</td><td>{{ a.message }}</td><td>{{ a.started_at[:16].replace('T',' ') }}</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endif %}
+{% endblock %}

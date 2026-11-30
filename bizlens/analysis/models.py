@@ -39,11 +39,12 @@ class Report:
     business: list[Claim] = field(default_factory=list)
     products: list[Product] = field(default_factory=list)
     swot: list[Claim] = field(default_factory=list)
+    insights: list[Claim] = field(default_factory=list)
     rejected: list[dict] = field(default_factory=list)  # section, statement, reason, proposed
 
     def claims(self) -> list[Claim]:
         return (self.overview + self.business
-                + [c for p in self.products for c in p.claims] + self.swot)
+                + [c for p in self.products for c in p.claims] + self.swot + self.insights)
 
     @property
     def accepted(self) -> int:

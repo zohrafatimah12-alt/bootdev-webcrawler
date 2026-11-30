@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Progress{% endblock %}
+{% block content %}
+<section class="card job" data-job="{{ job.id }}" data-status="{{ job.status }}">
+  <p class="eyebrow">{{ 'Website collection' if job.kind == 'collect' else 'AI analysis' }}</p>
+  <h1>{{ job.title }}</h1>
+  <p class="job-message" role="status" aria-live="polite">{{ job.message }}</p>
+  <div class="meter {{ 'is-running' if job.status == 'running' }} is-{{ job.status }}"><span style="width: {{ (100 * job.pages / job.max_pages)|int if job.max_pages else (100 if job.status != 'running' else 35) }}%"></span></div>
+  {% if job.kind == 'collect' %}<p class="muted"><span class="job-pages">{{ job.pages }}</span> of up to <span class="job-max">{{ job.max_pages or '…' }}</span> pages</p>{% endif %}
+  <ul class="job-recent">{% for u in job.recent_pages %}<li>{{ u }}</li>{% endfor %}</ul>
+  <h2 {% if not job.failures %}hidden{% endif %} class="job-errors-title">Pages that could not be collected</h2>
+  <ul class="job-errors">{% for f in job.failures %}<li><strong>{{ f.reason }}</strong> {{ f.detail }}<br>{{ f.url }}</li>{% endfor %}</ul>
+  <ul class="job-warnings">{% for w in job.warnings %}<li class="banner banner-warn">{{ w }}</li>{% endfor %}</ul>
+  <p class="job-actions">
+    <a class="btn job-result" href="{{ job.result_url or '#' }}" {% if not job.result_url %}hidden{% endif %}>Open results</a>
+    <a class="btn btn-line" href="/research">Back to workspace</a>
+  </p>
+  {% if job.kind == 'collect' and job.status == 'running' %}<form class="job-cancel" method="post" action="/jobs/{{ job.id }}/cancel" data-once><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn btn-small btn-line" type="submit">Cancel collection</button><span class="muted"> Nothing is saved if you cancel.</span></form>{% endif %}
+  <noscript><p><a href="/jobs/{{ job.id }}">Refresh to update progress</a></p></noscript>
+</section>
+{% endblock %}

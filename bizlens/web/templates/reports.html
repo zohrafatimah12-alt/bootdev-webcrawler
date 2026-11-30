@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% import "macros.html" as m %}
+{% block title %}Reports{% endblock %}
+{% block content %}
+<header class="dossier dossier-plain"><div class="dossier-main"><p class="crumbs">Workspace / Reports</p><h1>Saved reports and history</h1><p class="dossier-company">Open or export any saved version. No AI request is needed.</p></div></header>
+<section class="card"><h2>Export a report</h2>
+{% if not companies %}<p class="empty">No research yet.</p>{% endif %}
+{% for c in companies %}
+{% set d = c.domain|urlencode %}
+<div class="export-row"><div><h3><a href="/c/{{ d }}/overview">{{ c.name or c.domain }}</a></h3><p class="muted">{{ c.domain }} · {{ 'analyzed ' ~ c.analyzed_at[:10] if c.analyzed_at else 'Not analyzed yet' }}</p></div>
+<div class="actions"><a class="btn btn-small" href="/export/{{ d }}.html?print=1" target="_blank" rel="noopener">Print / save as PDF</a><a class="btn btn-small btn-line" href="/export/{{ d }}.html">HTML</a><a class="btn btn-small btn-line" href="/export/{{ d }}.json">JSON</a><a class="btn btn-small btn-line" href="/export/{{ d }}.csv.zip">CSV datasets</a></div>
+{% if c.version_list|length > 1 %}<details><summary>Export an earlier version</summary><ul>{% for v in c.version_list|reverse %}<li>Version {{ v.number }} ({{ v.created_at[:10] }}): <a href="/export/{{ d }}.html?version={{ v.id }}&amp;print=1" target="_blank" rel="noopener">Print</a> · <a href="/export/{{ d }}.html?version={{ v.id }}">HTML</a> · <a href="/export/{{ d }}.json?version={{ v.id }}">JSON</a> · <a href="/export/{{ d }}.csv.zip?version={{ v.id }}">CSV</a> · <a href="/c/{{ d }}/overview?version={{ v.id }}">Open</a></li>{% endfor %}</ul></details>{% endif %}
+</div>
+{% endfor %}</section>
+{% include "history_tables.html" %}
+{% endblock %}

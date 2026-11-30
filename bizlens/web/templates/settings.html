@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<header class="dossier dossier-plain"><div class="dossier-main"><p class="crumbs">Workspace / Settings</p><h1>Settings and API configuration</h1></div></header>
+<section class="card"><h2>Gemini status</h2>
+<dl class="facts">
+  <dt>API key</dt><dd><span class="badge {{ 'v-verified' if key_present else 'v-needs_review' }}">{{ 'Detected (never displayed)' if key_present else 'Not set' }}</span></dd>
+  <dt>Billing-off confirmation</dt><dd><span class="badge {{ 'v-verified' if confirmed else 'v-needs_review' }}">{{ 'Confirmed by you' if confirmed else 'Not confirmed' }}</span></dd>
+  <dt>Model</dt><dd>{{ model }} {% if not model_allowed %}<span class="badge v-needs_review">Not allowed</span>{% endif %}</dd>
+  <dt>Allowed free-tier models</dt><dd>{{ allowed|join(', ') }} (checked {{ checked }}; Google can change this)</dd>
+</dl>
+<p class="muted">“Detected” does not prove that the key works or that billing is off. BizLens cannot check billing.</p></section>
+<section class="card"><h2>How to change settings</h2>
+<ol><li>Create a free key at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio ↗</a> in a project without billing.</li>
+<li>Edit this file yourself: <code>{{ env_path }}</code></li>
+<li>Set <code>GEMINI_API_KEY</code>. Set <code>GEMINI_FREE_TIER_CONFIRMED=yes</code> only after checking that billing is off. <code>GEMINI_MODEL</code> is optional.</li>
+<li>Reload this page.</li></ol>
+<p>Keys are deliberately not entered or shown in the browser. Check your limits in <a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noopener noreferrer">AI Studio ↗</a>. When a limit is reached BizLens stops without retrying.</p>
+<p class="muted">On the free tier, Google may use submitted content to improve its products, and people may review it.</p></section>
+<section class="card"><h2>Local data</h2><dl class="facts"><dt>Database</dt><dd><code>{{ db_path }}</code></dd><dt>Access</dt><dd>This computer only. There is no login.</dd></dl></section>
+{% endblock %}

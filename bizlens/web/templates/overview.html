@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% import "macros.html" as m %}
+{% block heading %}Company overview{% endblock %}
+{% block content %}
+{% set back = '/c/' ~ (report.company.domain|urlencode) ~ '/overview?' ~ scope %}
+{% if not report.profile %}
+{{ m.empty_state('Not analyzed yet', 'The website has been collected. Preview the analysis request before anything is sent to Gemini.', '/c/' ~ (report.company.domain|urlencode) ~ '/analyze?' ~ scope, 'Preview analysis') }}
+{% endif %}
+{{ m.metrics(metrics) }}
+<section class="card facts-card"><dl class="facts"><dt>Website</dt><dd><a href="{{ report.company.website_url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ report.company.website_url }} ↗</a></dd><dt>Latest research</dt><dd>{{ report.run.finished_at[:10] }}</dd></dl></section>
+{{ m.evidence_grid(statements, '/c/' ~ (report.company.domain|urlencode) ~ '/evidence?' ~ scope) }}
+<div class="chart-grid">{% for c in charts %}{{ m.chart(c, loop.index) }}{% endfor %}</div>
+{% if report.profile %}
+{{ m.filter_bar(filters, wanted, back) }}
+<div class="grid">{% for f in report.overview %}{{ m.field(f, wanted, csrf, back) }}{% endfor %}</div>
+{% if wanted and not (report.overview|map(attribute='claims')|sum(start=[])|selectattr_status(wanted)) %}<p class="card empty">No overview statements have this status.</p>{% endif %}
+{{ m.rejected_list(report.rejected|selectattr('section', 'startingwith', 'overview:')|list) }}
+{% endif %}
+{% endblock %}

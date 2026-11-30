@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BizLens report: {{ report.company.domain }}</title>
+<style>
+@page { size: A4; margin: 18mm 16mm 20mm; @bottom-center { content: "BizLens AI · page " counter(page) " of " counter(pages); font: 9px system-ui, sans-serif; color: #6a5f6e; } }
+@page cover { margin: 0; @bottom-center { content: ""; } }
+* { box-sizing: border-box; }
+body { margin: 0; color: #1d1420; font: 14px/1.55 Inter, "Segoe UI", system-ui, sans-serif; }
+main { max-width: 780px; margin: 0 auto; padding: 24px 20px; }
+.cover { page: cover; display: flex; flex-direction: column; justify-content: space-between; min-height: 96vh; padding: 56px 48px; color: #fff; background: radial-gradient(120% 55% at 50% 112%, #d6338a 0%, #6d1a50 34%, transparent 62%), #160b18; -webkit-print-color-adjust: exact; print-color-adjust: exact; break-after: page; }
+.cover .brand { letter-spacing: .08em; font-weight: 600; } .cover h1 { font: 500 52px/1.05 Outfit, "Segoe UI", sans-serif; margin: 0 0 12px; overflow-wrap: anywhere; } .cover p { margin: 4px 0; color: #eadfe9; }
+h2 { font: 500 24px/1.2 Newsreader, Georgia, serif; margin: 30px 0 10px; padding-bottom: 6px; border-bottom: 2px solid #1d1420; break-after: avoid; }
+h3 { font-size: 15px; margin: 18px 0 6px; break-after: avoid; }
+.mono, .label, small { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; color: #6a5f6e; }
+.label { text-transform: uppercase; letter-spacing: .04em; color: #4a2a52; }
+.item { margin: 0 0 14px; break-inside: avoid; } .item p { margin: 3px 0; }
+blockquote { margin: 5px 0 5px; padding: 3px 12px; border-left: 3px solid #b985a8; color: #40333f; overflow-wrap: anywhere; }
+a { color: #1c3fb0; overflow-wrap: anywhere; }
+.note { background: #f6f0f5; padding: 10px 14px; border-radius: 8px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; } th, td { border: 1px solid #dcd3da; padding: 6px 8px; text-align: left; vertical-align: top; overflow-wrap: anywhere; } thead { display: table-header-group; } tr { break-inside: avoid; }
+.bar { display: grid; grid-template-columns: 190px 1fr 40px; gap: 10px; align-items: center; margin: 5px 0; break-inside: avoid; } .bar i { display: block; height: 12px; border-radius: 3px; background: #2149d6; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+ol.sources li { margin-bottom: 8px; overflow-wrap: anywhere; }
+@media print { main { max-width: none; padding: 0; } .cover { min-height: 296mm; } }
+</style></head><body>
+<header class="cover">
+  <div class="brand">BIZLENS AI</div>
+  <div><p>Business intelligence research report</p><h1>{{ report.company.name or report.company.domain }}</h1><p>{{ report.company.website_url }}</p></div>
+  <div><p>Research date: {{ report.run.finished_at[:10] }}{% if report.profile %} · analyzed {{ report.profile.created_at[:10] }}{% endif %}</p><p>{% if report.version %}Research version {{ report.version.number }} of {{ report.versions|length }}{% else %}Not analyzed yet{% endif %} · exported {{ generated }}</p></div>
+</header>
+<main>
+{% macro ref(url) %}{% if sources.get(url) %}[{{ sources[url].number }}]{% endif %}{% endmacro %}
+{% macro entry(c) %}<div class="item"><div class="label">{{ c|verification|state_label }}{% if c.label not in ('needs_review', 'hypothesis') %} · {{ c.label|status_label|replace(', unverified', '') }}{% endif %} · {{ c.section|section_name }}</div><p>{{ c.statement }}</p>
+{% if c.review_note %}<small>{{ c.review_note }}</small>{% endif %}
+{% for e in c.evidence %}<blockquote>“{{ e.excerpt }}” {{ ref(e.url) }}<br><small><a href="{{ e.url|safe_url }}">{{ e.url }}</a> · accessed {{ e.accessed_at[:10] }}</small></blockquote>{% endfor %}
+{% for b in c.basis_claims or [] %}<blockquote>Reasoned from #{{ b.id }}: {{ b.statement }}{% for e in b.evidence %}<br><small>“{{ e.excerpt }}” {{ ref(e.url) }} <a href="{{ e.url|safe_url }}">{{ e.url }}</a> · accessed {{ e.accessed_at[:10] }}</small>{% endfor %}</blockquote>{% endfor %}</div>{% endmacro %}
+
+<h2>Executive summary</h2>
+<p class="note">{{ caveat }}</p>
+{% if summary %}{% for c in summary %}<div class="item"><div class="label">{{ c|verification|state_label }} · {{ c.section|section_name }}</div><p>{{ c.statement }}</p></div>{% endfor %}
+{% else %}<p>Not analyzed yet: there are no statements to summarize.</p>{% endif %}
+{% if states %}<h3>Verification of {{ states|length }} saved statements</h3>
+{% for key, label in [('verified','Verified by you'),('unverified','Unverified'),('needs_review','Needs review'),('hypothesis','Hypothesis'),('rejected','Rejected by you')] %}{% set n = states|select('equalto', key)|list|length %}{% if n %}<div class="bar"><span>{{ label }}</span><span><i style="width: {{ (100 * n / states|length)|round(1) }}%"></i></span><span>{{ n }}</span></div>{% endif %}{% endfor %}{% endif %}
+
+{% for title, claims in sections %}
+<h2>{{ title }}</h2>{% for c in claims %}{{ entry(c) }}{% endfor %}
+{% endfor %}
+
+{% if rivals %}<h2>Competitor intelligence</h2>
+<table><thead><tr><th>Name</th><th>Status</th><th>Website</th><th>Basis</th></tr></thead><tbody>
+{% for r in rivals %}<tr><td>{{ r.name }}</td><td>{{ {'hypothesis':'Unconfirmed candidate','user_confirmed':'Confirmed by you','user_rejected':'Rejected by you'}[r.status] }}</td><td>{{ r.url or 'None' }}</td><td>{% if r.excerpt %}“{{ r.excerpt }}” {{ r.source_url }}{% else %}Added by you{% endif %}</td></tr>{% endfor %}</tbody></table>
+<p class="mono">Confirmation is your judgement. This is not a complete market search.</p>{% endif %}
+
+{% if comparison %}<h2>Company comparison</h2>
+<table><thead><tr><th>Dimension</th>{% for l in comparison.labels %}<th>{{ l }}</th>{% endfor %}</tr></thead><tbody>
+{% for row in comparison.rows %}<tr><th>{{ row.title }}{% if row.note %}<br><small>{{ row.note }}</small>{% endif %}</th>{% for cell in row.cells %}<td>{% for c in cell.claims %}<p><span class="label">{{ c|verification|state_label }}</span><br>{{ c.statement }}</p>{% else %}{{ cell.message }}{% endfor %}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
+<p class="mono">No company is ranked or declared better.</p>{% endif %}
+
+{% if sources %}<h2>Evidence and sources</h2>
+<ol class="sources">{% for s in sources.values() %}<li>{{ s.name }}<br><a href="{{ s.url|safe_url }}">{{ s.url }}</a><br><small>{{ s.type.replace('_', ' ') }} · accessed {{ s.accessed_at[:10] }}</small></li>{% endfor %}</ol>{% endif %}
+
+<h2>Limitations</h2>
+<ul>{% for line in limitations %}<li>{{ line }}</li>{% endfor %}</ul>
+{% if gaps and report.profile %}<h3>Missing information</h3>
+<table><thead><tr><th>Area</th><th>Topic</th><th>Status</th></tr></thead><tbody>{% for g in gaps %}<tr><td>{{ g.area }}</td><td>{{ g.title }}</td><td>{{ g.message }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+<h3>Research date</h3><p>Website collected {{ report.run.finished_at }}{% if report.profile %}; analyzed {{ report.profile.created_at }} ({{ report.profile.engine }}){% endif %}.</p>
+</main></body></html>

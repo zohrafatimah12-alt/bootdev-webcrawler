@@ -75,6 +75,7 @@ def add(connection: sqlite3.Connection, domain: str, name: str, url: str | None 
 def change(connection: sqlite3.Connection, domain: str, name: str, action: str) -> None:
     statement = {
         "confirm": "UPDATE competitors SET status = 'user_confirmed'",
+        "reject": "UPDATE competitors SET status = 'user_rejected'",
         "remove": "DELETE FROM competitors",
     }[action]
     with connection:

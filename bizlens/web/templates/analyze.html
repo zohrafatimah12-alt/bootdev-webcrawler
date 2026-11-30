@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block heading %}Run an analysis{% endblock %}
+{% block content %}
+<nav class="chips" aria-label="Analysis step">{% for key, label in steps.items() %}<a href="/c/{{ report.company.domain|urlencode }}/analyze?step={{ key }}&amp;run={{ report.run.id }}" {% if key == step %}class="active"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+{% if error %}<div class="card blank"><span class="blank-mark" aria-hidden="true"></span><h2>Not ready</h2><p>{{ error }}</p><a class="btn " href="/c/{{ report.company.domain|urlencode }}/evidence?run={{ report.run.id }}">Review claims</a></div>
+{% else %}
+<section class="card"><h2>Preview: nothing has been sent</h2>
+<dl class="facts"><dt>Model</dt><dd>{{ model }}</dd><dt>Requests</dt><dd>Exactly one. No retry and no fallback model.</dd>
+<dt>Size</dt><dd>{{ "{:,}".format(preview.characters) }} characters (very roughly {{ "{:,}".format(preview.characters // 4) }} tokens)</dd>
+{% if preview.claim_count %}<dt>Input</dt><dd>{{ preview.claim_count }} reviewed claims</dd>{% endif %}</dl>
+{% if preview.pages %}<h3>Pages to be sent</h3><ul>{% for p in preview.pages %}<li>{{ p.page_type }}: {{ p.url }}</li>{% endfor %}</ul>{% endif %}
+<details><summary>Read the exact text that would be sent</summary><h3>Instructions</h3><pre>{{ preview.system }}</pre><h3>Content</h3><pre>{{ preview.prompt }}</pre></details>
+<p class="muted">Contact details and likely testimonials are filtered, but some personal names may remain. On the free tier, Google may use this content to improve its products, and people may review it.</p></section>
+<section class="card">
+{% if problems %}<h2>Gemini is not set up</h2><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul><a class="btn btn-line" href="/settings">Open settings</a>
+{% else %}
+<form method="post" action="/c/{{ report.company.domain|urlencode }}/analyze" data-once>
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="run" value="{{ report.run.id }}"><input type="hidden" name="step" value="{{ step }}"><input type="hidden" name="payload" value="{{ preview.hash }}"><input type="hidden" name="nonce" value="{{ preview.nonce }}">
+<label class="check"><input type="checkbox" name="consent" value="send-one-request" required> I have checked the preview. Billing is off. Send one request to Gemini using my free quota.</label>
+<button class="btn ">Send one request</button></form>
+{% endif %}</section>
+{% endif %}
+{% endblock %}

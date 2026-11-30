@@ -53,8 +53,9 @@ class TestLandingPage(unittest.TestCase):
             with self.subTest(art=name):
                 self.assertRegex(script, rf'(?m)^\s+"?{name}"?: \(\) =>')
 
-    def test_preview_status_is_stated(self):
-        self.assertIn("analysis isn't connected yet", self.html)
+    def test_url_form_hands_over_to_the_dashboard_without_crawling(self):
+        self.assertIn('action="/research" method="get"', self.html)
+        self.assertIn("You confirm before anything runs", self.html)
 
 
 if __name__ == "__main__":

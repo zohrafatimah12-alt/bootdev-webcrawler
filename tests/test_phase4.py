@@ -253,9 +253,13 @@ class TestSwot(unittest.TestCase):
             service.analyze_swot(self.connection, self.run_id, provider)
         self.assertEqual(provider.calls, [])
 
-    def test_only_flagged_claims_can_be_reviewed(self):
-        with self.assertRaises(ProviderError):
-            service.review_claim(self.connection, self.ids["overview:what_it_does"], True)
+    def test_only_the_user_verifies_and_placeholders_cannot_be_reviewed(self):
+        self.assertTrue(all(c["human_review"] is None for c in self.claims),
+                        "no AI-written claim may start out verified")
+        for claim_id in (self.ids["overview:geographic_presence"], 999999):
+            with self.subTest(claim=claim_id), self.assertRaises(ProviderError):
+                service.review_claim(self.connection, claim_id, True)
+        service.review_claim(self.connection, self.ids["overview:what_it_does"], True)
 
 
 class TestCompetitors(unittest.TestCase):
@@ -329,7 +333,7 @@ class TestUpgradeAndRecheck(unittest.TestCase):
         connection = db.connect(self.path)
         self.addCleanup(connection.close)
         one = lambda sql: [tuple(r) for r in connection.execute(sql)]
-        self.assertEqual(one("PRAGMA user_version"), [(3,)])
+        self.assertEqual(one("PRAGMA user_version"), [(db.SCHEMA_VERSION,)])
         self.assertEqual(one("PRAGMA foreign_key_check"), [])
         self.assertEqual(one("SELECT COUNT(*) FROM claim_evidence"), [(3,)])
         self.assertEqual(one("SELECT content FROM reports"), [(self.original,)])

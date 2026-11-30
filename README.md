@@ -60,3 +60,44 @@ uv run -m unittest -v
 ## Learning Outcomes
 
 This project helped me practise Python, web scraping, recursion, asynchronous programming, concurrency, HTTP requests, URL handling, and JSON file generation.
+
+## BizLens AI
+
+A local company research app built on this crawler. It collects a public
+website and, only when you confirm, uses the Gemini API free tier to draft a
+report. Each statement stays linked to quotes from the collected pages, and only
+you can mark one verified. The automatic checks cannot prove a statement is true.
+The command-line crawler above works as before.
+
+```bash
+uv sync
+uv run -m bizlens.web.app --port 8765
+```
+
+Open http://127.0.0.1:8765.
+
+- Multi-company workspace, saved research versions and version comparison
+- Overview, products, business model, SWOT, insights and competitors
+- Comparison of up to four companies, without scores or rankings
+- Evidence library, review history, charts with table views
+- Printable/PDF, HTML, JSON and CSV reports
+
+Guides: [user guide](docs/USER_GUIDE.md) (workflow, labels, testing each
+feature, Gemini limits) and [operations](docs/OPERATIONS.md) (installation,
+configuration, backup and restore, testing, deployment preparation). Status and
+known limitations: [PROJECT_STATUS.md](PROJECT_STATUS.md). Architecture and
+development rules: [CLAUDE.md](CLAUDE.md).
+
+**Local use only:** there is no login. Do not expose the app to a network.
+
+Tests: `uv run python -m tests.run_offline`.
+
+The visual direction is informed by concepts on Dribbble by
+[QClay](https://dribbble.com/shots/26366960-Data-Analytics-Website),
+[Eloqwnt](https://dribbble.com/shots/27815098-Resona-Synthetic-Customers-Lab),
+[SuperDesign](https://dribbble.com/shots/27011214-AI-Data-Science-Consulting-Website),
+[tubik](https://dribbble.com/shots/26822043-Data-Visualization-Website-Interactive-Fragments-Page)
+([navigation](https://dribbble.com/shots/26818093-Data-Visualization-Website-Interactive-Navigation))
+and
+[Kyryll Kreitser](https://dribbble.com/shots/27911292-AI-Website-Hero-Pennaweir).
+Artwork and code are original.

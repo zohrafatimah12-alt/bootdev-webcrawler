@@ -28,7 +28,8 @@
     }
   });
 
-  // Company URL input. Phase 1 only validates: nothing is sent or crawled.
+  // Company URL input. A valid address opens the dashboard, where the user starts
+  // the collection. Nothing is crawled from this page.
   const form = document.getElementById("analyze");
   const input = document.getElementById("company-url");
   const status = document.getElementById("form-status");
@@ -60,15 +61,7 @@
       input.focus();
       return;
     }
-    showStatus(`${url.hostname} is a valid address. Analysis isn't connected yet, so nothing was crawled.`, "ok");
-  });
-
-  // Claim label carousel
-  const track = document.querySelector(".track");
-  document.querySelectorAll("[data-scroll]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const step = track.querySelector(".label-card").offsetWidth + 18;
-      track.scrollBy({ left: step * Number(button.dataset.scroll) });
-    });
+    showStatus(`Opening the dashboard for ${url.hostname}…`, "ok");
+    window.location.assign(`/research?url=${encodeURIComponent(url.href)}`);
   });
 })();

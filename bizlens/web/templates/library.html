@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% import "macros.html" as m %}
+{% block title %}Evidence library{% endblock %}
+{% block content %}
+<header class="dossier dossier-plain"><div class="dossier-main"><p class="crumbs">Workspace / Evidence</p><h1>Evidence library</h1><p class="dossier-company">Every statement in the latest version of each company. Companies are never mixed: each file names its owner.</p></div></header>
+<form class="card form-row filters" method="get" action="/evidence" role="search">
+  <label>Search statements and quotes<input type="search" name="q" value="{{ query.q }}" maxlength="100"></label>
+  <label>Company<select name="company"><option value="">All companies</option>{% for c in companies %}<option value="{{ c.domain }}" {% if query.company == c.domain %}selected{% endif %}>{{ c.name or c.domain }}</option>{% endfor %}</select></label>
+  <label>Verification state<select name="status"><option value="">Any</option>{% for f in filters %}<option value="{{ f }}" {% if query.status == f %}selected{% endif %}>{{ f|state_label }}</option>{% endfor %}</select></label>
+  <div class="actions"><button class="btn" type="submit">Apply</button><a class="btn btn-line" href="/evidence">Clear</a></div>
+</form>
+<p class="mono" role="status">{{ matched }} of {{ everything|length }} statements</p>
+{% if not everything %}{{ m.empty_state('No statements yet', 'Statements appear after a company has been analyzed.', '/research', 'Open workspace') }}
+{% elif not matched %}<p class="card empty">No statement matches these filters.</p>{% endif %}
+<div class="files">
+  {% for c in shown %}<section class="file"><p class="mono-label"><a href="/c/{{ c.domain|urlencode }}/evidence#claim-{{ c.id }}">{{ c.company }}</a> · {{ c.section|section_name }}</p>
+    {{ m.claim_card(c, csrf, '/evidence?' ~ link ~ '&page=' ~ page, reviews.get(c.id)) }}</section>{% endfor %}
+</div>
+{% if pages > 1 %}<nav class="pager" aria-label="Pages">{% if page > 1 %}<a class="btn btn-line" href="/evidence?{{ link }}&amp;page={{ page - 1 }}">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page < pages %}<a class="btn btn-line" href="/evidence?{{ link }}&amp;page={{ page + 1 }}">Next</a>{% endif %}</nav>{% endif %}
+{% endblock %}

@@ -1,6 +1,10 @@
 # BizLens AI: project status
 
-Last updated: 2026-11-29
+**Current state (2026-11-30): Phases 0-9 built. Phases 5-9 are uncommitted on
+top of checkpoint `baad206`. Waiting for the user's review. Details for Phases
+8-9 are at the end; older sections describe the state at their time.**
+
+Last updated: 2026-11-30
 
 ## Completed
 
@@ -54,7 +58,6 @@ Known limits:
   `www`) and hosts from `--extra` are crawled.
 - Page types come from URL paths (mostly English); many pages are `other`.
 - Page text includes menus and footers; filter repeated lines in Phase 3.
-- The web page's Analyze field is not connected to the collector yet.
 
 ### Phase 3: Gemini integration, overview and products
 - Provider interface; Gemini provider with `google-genai==3.6.1`
@@ -105,12 +108,104 @@ Known limits:
 - Rejected proposals from the Phase 3 run were never saved.
 - Results are terminal-only; the web UI is not connected.
 
-## Remaining
+### Phase 5: dashboard
+- All requested pages, connected to SQLite; collection from the browser with
+  progress and errors; status filters; claim review; empty and error states.
+- Analysis preview and a consent-protected single request from the browser.
+- Pandas datasets, Plotly charts with table views, HTML/JSON/CSV exports and a
+  printable report (use the browser's Save as PDF).
+- Local-only security: host check, CSRF, CSP, escaping.
 
-- [ ] **Live test of Phase 4** (up to 2 requests; needs explicit approval)
-- [ ] **Phase 5:** dashboard screens, evidence screen, charts
-- [ ] **Phase 6:** competitors and comparison
-- [ ] **Phase 7:** exports and polish
+### Phase 6: business intelligence
+- New fields: product features, how the company operates (prompt
+  `phase6-profile-1`); business insights as a separate request; a
+  missing-information table computed in Python. Schema 4.
 
-Deployment is not part of the plan unless requested. Nothing has been deployed.
-Phase 5 starts only after the user reviews Phase 4.
+### Phase 7: competitor intelligence
+- Manual entry, quoted comparison leads, confirm/reject, collecting a
+  competitor site, and a nine-dimension side-by-side comparison.
+
+Checked: automated tests with mocks and outside network blocked; disabling web
+safeguards makes tests fail. Headless Chrome on Windows (database copy, Gemini
+disabled): 15 pages at 360/768/1024/1440px without horizontal overflow, charts,
+filters, a real form-posted 6-page practice-site collection, competitor
+confirm, comparison. Not checked: Firefox, Safari, real phones, screen readers,
+the print/PDF layout, or the analysis button against real Gemini.
+
+The real database was upgraded to version 4 with an automatic backup in
+`data/backups/`; all existing rows match it.
+
+Known limits:
+- **No live Gemini request has been made with the Phase 4 or Phase 6 prompts.**
+  The saved Boot.dev report predates business model, features, SWOT and
+  insights, so those show "Not analyzed yet".
+- SWOT and insights need 3 reviewed claims; the saved report has 2.
+- Job progress is kept in memory and is lost when the server restarts.
+- Competitor discovery is limited to your entries and comparison wording.
+- Comparison shows sourced statements side by side; it writes no AI verdict.
+- Sites that block crawlers or need JavaScript still cannot be analyzed.
+
+## Phase 8: research workspace and reporting
+
+- Workspace with search, industry and date filters, status, company switcher.
+- Version timeline; old versions reopen without AI; version comparison (added,
+  removed, changed wording, changed state or quotes).
+- Verification states; review of any statement with notes, clearing and history.
+- Evidence library across companies; each quote listed once per report.
+- Evidence square map, business model map, product research map, SWOT and
+  insight tiles, charts with tables or a stated reason when not drawable.
+- Competitor profiles; comparison of 2-4 companies; verified-only price notes.
+- New fields: product category; insight categories advantages, opportunities.
+- Report with cover, summary, analyzed sections, competitors, comparison,
+  sources, limitations and page numbers; versioned HTML/JSON/CSV exports.
+- Redesign to the six approved references.
+- Company deletion was deliberately not implemented (optional in the brief).
+
+## Phase 9: security, reliability, deployment preparation
+
+- `aiohttp` 3.12.12 -> 3.14.5 (published advisories).
+- Bounded decompression; collection records, cancel and interrupted marking;
+  hourly job limits; one-use send confirmations; generic error pages; extra
+  security headers; `/healthz`; environment configuration and logging.
+- Schema 5: review history, collection records, indexes, unique evidence,
+  cross-company evidence trigger; reads no longer write.
+- Verified backups; `bizlens.dbtool` check, backup and non-overwriting restore.
+- `docs/USER_GUIDE.md`, `docs/OPERATIONS.md`, `tests/run_offline.py`.
+
+## Test results (2026-11-30)
+
+- `uv run python -m tests.run_offline`: 230 run, 230 passed, 0 failed,
+  0 skipped, 0 outside connections attempted. Includes the 36 original tests.
+- Headless Chrome on Windows, database copy plus invented test companies, Gemini
+  refused: 29 pages at 360/375/430/768/1366/1440/1920px without overflow or
+  clipped controls; labels/names/headings check clean; no measured contrast
+  failures at 375 and 1440px (text over gradients not measured); interactions,
+  review, search, switcher, versions, collection and cancel worked; no console
+  messages. A 7-page Boot.dev PDF rendered with page numbers.
+- Real database upgraded 4 -> 5 with automatic backup; existing rows identical.
+  All four earlier backups restored to new files and verified.
+
+## Known limitations
+
+- **No live Gemini request has been made with the Phase 4, 6 or 8 prompts.**
+  Gemini's acceptance of them, quality and token use are unverified.
+- The saved Boot.dev report predates business model, features, categories, SWOT
+  and insights. SWOT/insights need 3 usable statements; it has 2, until the
+  user approves a flagged claim or runs a new analysis.
+- No automatic check can judge whether a quote supports a statement.
+- Sites that refuse crawlers or need JavaScript fail; PDFs are not read; no
+  sitemap; competitor discovery is manual or from comparison wording.
+- Industry filter uses the AI's industry text, so wording variants differ.
+- Version comparison matches text, not meaning.
+- Jobs are in memory; limits are per server process.
+- Local single-user app: no login. Not deployable publicly (docs/OPERATIONS.md).
+- Not tested: Firefox, Safari, real phones, screen readers, full WCAG audit,
+  contrast over gradients, load with concurrent users.
+- No dependency vulnerability scanner was run; only aiohttp advisories were
+  searched.
+- Unused leftovers: `web/static/js/art.js`, `web/static/img/squares.svg`.
+
+## Next
+
+- Await the user's review. Do not commit, push or deploy without being asked.
+- A live Gemini test (up to 3 requests per company) needs separate approval.

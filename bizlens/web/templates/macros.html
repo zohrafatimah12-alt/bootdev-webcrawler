@@ -1,0 +1,128 @@
+{% macro badge(c) %}<span class="badge v-{{ c|verification }}">{{ c|verification|state_label }}</span>{% if c|verification == 'unverified' or c|verification == 'verified' %}<span class="kind">{{ c.label|status_label }}</span>{% endif %}{% endmacro %}
+{% macro tag(key, text) %}<span class="badge v-{{ key }}">{{ text }}</span>{% endmacro %}
+
+{% macro quote(item) %}
+<figure class="quote">
+  <blockquote>“{{ item.excerpt }}”</blockquote>
+  <figcaption>
+    <span>{{ item.source_name }}</span>
+    {% if item.url|safe_url %}<a href="{{ item.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ item.url }} ↗</a>{% else %}{{ item.url }}{% endif %}
+    <span>{{ item.source_type.replace('_', ' ') }} · accessed {{ item.accessed_at[:10] }}</span>
+  </figcaption>
+</figure>
+{% endmacro %}
+
+{% macro claim_card(c, csrf, back, history=None) %}
+<article class="claim edge-{{ c|verification }}" id="claim-{{ c.id }}">
+  <div class="claim-top"><div>{{ badge(c) }}</div><span class="claim-id">FILE #{{ c.id }}</span></div>
+  {% if c.product %}<p class="eyebrow">{{ c.product }}</p>{% endif %}
+  <p class="statement">{{ c.statement }}</p>
+  {% if c.review_note %}<p class="note">Why it was flagged: {{ c.review_note }}</p>{% endif %}
+  {% if c.evidence %}
+  <details><summary>{{ c.evidence|length }} source quote{{ 's' if c.evidence|length != 1 }}</summary>
+    {% for item in c.evidence %}{{ quote(item) }}{% endfor %}
+  </details>
+  {% endif %}
+  {% if c.basis_claims %}
+  <details><summary>Reasoned from {{ c.basis_claims|length }} claim{{ 's' if c.basis_claims|length != 1 }}</summary>
+    {% for b in c.basis_claims %}
+    <div class="basis"><p>#{{ b.id }} {{ badge(b) }}</p><p>{{ b.statement }}</p>{% for item in b.evidence %}{{ quote(item) }}{% endfor %}</div>
+    {% endfor %}
+  </details>
+  {% endif %}
+  {% if history %}
+  <details><summary>Review history ({{ history|length }})</summary><ol class="events">
+    {% for e in history %}<li><time>{{ e.created_at[:16].replace('T',' ') }}</time> {{ {'approved':'Verified by you','rejected':'Rejected by you'}.get(e.decision, 'Decision cleared') }}{% if e.note %} — {{ e.note }}{% endif %}</li>{% endfor %}
+  </ol></details>
+  {% endif %}
+  {% if csrf %}
+  <details class="review-box" {% if c|verification == 'needs_review' %}open{% endif %}><summary>Review this statement</summary>
+    <form class="review" method="post" action="/review" data-once>
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="claim" value="{{ c.id }}"><input type="hidden" name="back" value="{{ back }}">
+      <p>Read the quotes first. Verify only if they actually support the whole statement.</p>
+      <label>Note (optional)<input name="note" maxlength="500"></label>
+      <div class="actions">
+        <button class="btn btn-small" name="decision" value="approve">Mark verified</button>
+        <button class="btn btn-small btn-line" name="decision" value="reject">Reject</button>
+        {% if c.human_review %}<button class="btn btn-small btn-line" name="decision" value="clear">Clear my decision</button>{% endif %}
+      </div>
+    </form>
+  </details>
+  {% endif %}
+</article>
+{% endmacro %}
+
+{% macro field(f, wanted, csrf, back) %}
+{% set claims = f.claims if not wanted else f.claims|selectattr_status(wanted) %}
+{% if claims or not wanted %}
+<section class="card field" id="field-{{ f.section|replace(':','-')|replace(' ','-') }}">
+  <h3>{{ f.title }}</h3>
+  {% for c in claims %}{{ claim_card(c, csrf, back) }}{% endfor %}
+  {% if not claims %}<p class="empty empty-{{ f.state }}">{{ f.message }}</p>{% endif %}
+</section>
+{% endif %}
+{% endmacro %}
+
+{% macro filter_bar(filters, wanted, base) %}
+<nav class="chips" aria-label="Filter by verification state">
+  <a href="{{ base }}" {% if not wanted %}class="active" aria-current="true"{% endif %}>All</a>
+  {% for f in filters %}<a href="{{ base }}{{ '&amp;'|safe if '?' in base else '?' }}status={{ f }}" {% if wanted == f %}class="active" aria-current="true"{% endif %}><i class="dot v-{{ f }}" aria-hidden="true"></i>{{ f|state_label }}</a>{% endfor %}
+</nav>
+{% endmacro %}
+
+{% macro rejected_list(items) %}
+{% if items %}
+<details class="card rejected"><summary>{{ items|length }} proposed item{{ 's' if items|length != 1 }} rejected by the checks</summary>
+  <p class="muted">These are not findings. They are shown so you can audit the checks.</p>
+  {% for r in items %}
+  <div class="reject"><p class="eyebrow">{{ r.section|section_name }}</p><p>{{ r.statement }}</p><p class="note">{{ r.reason }}</p>
+    {% for p in r.proposed if p is mapping %}<p class="muted">Proposed quote: “{{ p.quote }}”</p>{% endfor %}</div>
+  {% endfor %}
+</details>
+{% endif %}
+{% endmacro %}
+
+{% macro chart(c, index) %}
+<figure class="card chart-card">
+  <figcaption>{{ c.title }}</figcaption>
+  {% if c.unavailable %}<p class="empty chart-empty"><strong>Chart not shown.</strong> {{ c.unavailable }}</p>
+  {% else %}
+  <div class="chart" data-chart="chart-data-{{ index }}" role="img" aria-label="{{ c.title }}. The same numbers are in the table below."><p class="muted">Loading chart…</p></div>
+  <script type="application/json" id="chart-data-{{ index }}">{{ c.figure|tojson }}</script>
+  <details><summary>View as table</summary>
+    <div class="table-wrap" tabindex="0"><table><thead><tr>{% for h in c.columns %}<th scope="col">{{ h }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in c.rows %}<tr>{% for v in row %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+  </details>
+  {% endif %}
+</figure>
+{% endmacro %}
+
+{# One square per saved statement. Real counts only; select a square to read it. #}
+{% macro evidence_grid(statements, link_base) %}
+<section class="card unit" data-unit>
+  <header class="tile-head"><h2>Evidence verification map</h2><span class="tile-no">{{ statements|length }} statements</span></header>
+  {% if not statements %}<p class="empty">Nothing to map: this company has no saved statements.</p>{% else %}
+  <p class="muted">One square is one saved statement. Select a square to read it, or a legend key to highlight a state.</p>
+  <div class="legend-keys" role="group" aria-label="Highlight by state">
+    {% for key in ['verified','unverified','needs_review','hypothesis','rejected'] %}{% set n = statements|selectattr_status(key)|length %}
+    <button type="button" data-highlight="{{ key }}" aria-pressed="false" {% if not n %}disabled{% endif %}><i class="dot v-{{ key }}" aria-hidden="true"></i>{{ key|state_label }} <b>{{ n }}</b></button>{% endfor %}
+  </div>
+  <ul class="squares">
+    {% for c in statements %}<li><a class="sq v-{{ c|verification }}" href="{{ link_base }}#claim-{{ c.id }}" data-state="{{ c|verification }}" data-tip="#{{ c.id }} · {{ c.section|section_name }} · {{ c|verification|state_label }}" data-statement="{{ c.statement }}"><span class="sr-only">Statement {{ c.id }}, {{ c.section|section_name }}, {{ c|verification|state_label }}</span><span aria-hidden="true">{{ {'verified':'✓','needs_review':'!','hypothesis':'?','rejected':'×'}.get(c|verification, '') }}</span></a></li>{% endfor %}
+  </ul>
+  <div class="unit-detail" aria-live="polite" hidden><p class="eyebrow"></p><p class="detail-text"></p><a class="btn btn-small btn-line" href="#">Open evidence</a></div>
+  <details><summary>View as table</summary><div class="table-wrap" tabindex="0"><table><thead><tr><th scope="col">#</th><th scope="col">Topic</th><th scope="col">State</th><th scope="col">Statement</th></tr></thead><tbody>
+    {% for c in statements %}<tr><td><a href="{{ link_base }}#claim-{{ c.id }}">{{ c.id }}</a></td><td>{{ c.section|section_name }}</td><td>{{ c|verification|state_label }}</td><td>{{ c.statement }}</td></tr>{% endfor %}
+  </tbody></table></div></details>
+  {% endif %}
+</section>
+{% endmacro %}
+
+{% macro metrics(items) %}
+<ol class="metrics">{% for label, value in items %}<li><span class="tile-no">{{ "%02d"|format(loop.index) }}</span><strong>{{ value }}</strong><span>{{ label }}</span></li>{% endfor %}</ol>
+{% endmacro %}
+
+{% macro empty_state(title, text, href='', action='') %}
+<div class="card blank"><span class="blank-mark" aria-hidden="true"></span><h2>{{ title }}</h2><p>{{ text }}</p>
+  {% if href %}<a class="btn" href="{{ href }}">{{ action }}</a>{% endif %}</div>
+{% endmacro %}

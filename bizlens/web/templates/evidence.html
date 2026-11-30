@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% import "macros.html" as m %}
+{% block heading %}Evidence and sources{% endblock %}
+{% block content %}
+{% set back = '/c/' ~ (report.company.domain|urlencode) ~ '/evidence?' ~ scope %}
+{{ m.evidence_grid(statements, back) }}
+{{ m.filter_bar(filters, wanted, back) }}
+{% set visible = statements if not wanted else statements|selectattr_status(wanted) %}
+{% if not statements %}<p class="card empty">Not analyzed yet. There are no statements to show.</p>
+{% elif not visible %}<p class="card empty">No statements have this status.</p>{% endif %}
+<div class="files">
+  {% for c in visible %}<section class="file"><p class="mono-label">{{ c.section|section_name }}</p>{{ m.claim_card(c, csrf, back, reviews.get(c.id)) }}</section>{% endfor %}
+</div>
+{{ m.rejected_list(report.rejected + report.swot.rejected + report.insights.rejected) }}
+{% if sources %}<section class="card"><h2>Quotes used, each listed once</h2>
+  <div class="table-wrap" tabindex="0"><table><thead><tr><th scope="col">Quote</th><th scope="col">Source</th><th scope="col">Accessed</th><th scope="col">Statements</th></tr></thead><tbody>
+  {% for s in sources %}<tr><td>“{{ s.excerpt }}”</td><td><a href="{{ s.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ s.source_name }} ↗</a><small>{{ s.url }}</small></td><td>{{ s.accessed_at[:10] }}</td><td>{% for id in s.claims %}<a href="#claim-{{ id }}">#{{ id }}</a> {% endfor %}</td></tr>{% endfor %}
+  </tbody></table></div></section>{% endif %}
+<section class="card">
+  <h2>Collected pages</h2>
+  <div class="table-wrap" tabindex="0"><table><thead><tr><th scope="col">Source</th><th scope="col">Page type</th><th scope="col">Source type</th><th scope="col">Accessed</th></tr></thead><tbody>
+  {% for p in pages %}<tr><td><a href="{{ p.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ p.title or p.url }} ↗</a><small>{{ p.url }}</small></td><td>{{ p.page_type }}</td><td>{{ p.source_type.replace('_', ' ') }}</td><td>{{ p.accessed_at[:10] }}</td></tr>{% endfor %}
+  </tbody></table></div>
+</section>
+{% endblock %}

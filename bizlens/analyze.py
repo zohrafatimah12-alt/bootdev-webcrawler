@@ -4,6 +4,7 @@
     uv run -m bizlens.analyze --live           ONE request: overview, business, products
     uv run -m bizlens.analyze --swot           preview the SWOT request
     uv run -m bizlens.analyze --swot --live    ONE request: SWOT
+    uv run -m bizlens.analyze --insights       preview or (--live) insights
     uv run -m bizlens.analyze --show           read saved results (free)
     uv run -m bizlens.analyze --history        past attempts (free)
     uv run -m bizlens.analyze --recheck        re-screen saved results (free)
@@ -49,9 +50,10 @@ def find_run(connection, run: int | None, company: str | None):
 def preview_and_send(connection, run_id: int, args) -> int:
     settings = load_settings()
     model = check_model(settings.gemini_model or DEFAULT_MODEL)
-    if args.swot:
-        _, claims, request = service.swot_request(connection, run_id)
-        print(f"SWOT request built from {len(claims)} reviewed claims")
+    step = "swot" if args.swot else "insights" if args.insights else None
+    if step:
+        _, claims, request = service.reasoned_request(connection, run_id, step)
+        print(f"{step} request built from {len(claims)} reviewed claims")
     else:
         pages, request = service.profile_request(connection, run_id)
         print(f"Pages to send: {len(pages)}")
@@ -71,8 +73,8 @@ def preview_and_send(connection, run_id: int, args) -> int:
     provider = make_provider(settings, model)
     print("\nSending one request. On the free tier, Google may use this content to "
           "improve its products, and people may review it.")
-    if args.swot:
-        service.analyze_swot(connection, run_id, provider)
+    if step:
+        service.analyze_reasoned(connection, run_id, step, provider)
     else:
         service.analyze_run(connection, run_id, provider)
     view.show(connection, run_id)
@@ -85,7 +87,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run", type=int, help="crawl run id (default: latest)")
     parser.add_argument("--company", help="use the latest crawl of this domain")
     parser.add_argument("--db", default=str(db.DEFAULT_DB))
-    parser.add_argument("--swot", action="store_true", help="work on the SWOT step")
+    second = parser.add_mutually_exclusive_group()
+    second.add_argument("--swot", action="store_true", help="work on the SWOT step")
+    second.add_argument("--insights", action="store_true", help="work on business insights")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--live", action="store_true",
                         help="send one request to Gemini (uses your free quota)")

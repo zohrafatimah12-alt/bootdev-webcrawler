@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Research{% endblock %} | BizLens AI</title>
+  <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@400;500;600&family=Newsreader:opsz,wght@6..72,300;6..72,400;6..72,500&family=IBM+Plex+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/dashboard.css">
+  {% if charts %}<script src="/vendor/plotly.min.js" defer></script>{% endif %}
+  <script src="/static/js/dashboard.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+  <aside class="side">
+    <div class="side-top">
+      <a class="logo" href="/"><span class="logo-mark" aria-hidden="true"></span>BizLens</a>
+      <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="side-nav">Menu</button>
+    </div>
+    <div class="side-body" id="side-nav">
+      <nav aria-label="Main">
+        {% for href, label in [('/research','Workspace'),('/compare','Compare'),('/evidence','Evidence library'),('/reports','Reports & history'),('/settings','Settings')] %}
+        <a href="{{ href }}" {% if path == href %}class="active" aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+      </nav>
+      {% if report %}
+      <p class="side-label">Company</p>
+      {% if switcher and switcher|length > 1 %}
+      <form class="switcher" method="get" action="/switch" data-switch>
+        <label class="sr-only" for="switch">Switch company</label>
+        <select id="switch" name="company">{% for c in switcher %}<option value="{{ c.domain }}" {% if c.domain == report.company.domain %}selected{% endif %}>{{ c.name or c.domain }}</option>{% endfor %}</select>
+        <input type="hidden" name="section" value="{{ section }}">
+        <button class="btn btn-small btn-side" type="submit">Open</button>
+      </form>
+      {% else %}<p class="side-company">{{ report.company.name or report.company.domain }}</p>{% endif %}
+      <nav aria-label="Company report">
+        {% for key, label in sections %}
+        <a href="/c/{{ report.company.domain|urlencode }}/{{ key }}?{{ scope }}" {% if section == key %}class="active" aria-current="page"{% endif %}><span class="nav-index" aria-hidden="true">{{ "%02d"|format(loop.index) }}</span>{{ label }}</a>
+        {% endfor %}
+      </nav>
+      {% endif %}
+    </div>
+  </aside>
+  <main id="main" class="main" tabindex="-1">
+    {% if active_job and not job %}
+    <a class="banner banner-live" href="/jobs/{{ active_job.id }}"><span class="pulse" aria-hidden="true"></span>{{ active_job.title }}. View progress</a>
+    {% endif %}
+    {% if report %}
+    <header class="dossier">
+      <div class="dossier-main">
+        <nav class="crumbs" aria-label="Breadcrumb"><a href="/research">Workspace</a> / <a href="/c/{{ report.company.domain|urlencode }}/overview?{{ scope }}">{{ report.company.domain }}</a> / <span>{% if section == 'analyze' %}Analysis{% else %}{{ dict(sections).get(section, '') }}{% endif %}</span></nav>
+        <h1>{% block heading %}{% endblock %}</h1>
+        <p class="dossier-company">{{ report.company.name or "Company name not verified yet" }}</p>
+        <div class="actions">
+          <a class="btn btn-accent" href="/c/{{ report.company.domain|urlencode }}/analyze?{{ scope }}">Run analysis</a>
+          <form method="post" action="/collect" data-once><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="url" value="{{ report.company.website_url }}"><input type="hidden" name="max_pages" value="20"><button class="btn btn-outline" type="submit">Collect new version</button></form>
+          <a class="btn btn-outline" href="/export/{{ report.company.domain|urlencode }}.html?{{ scope }}&amp;print=1" target="_blank" rel="noopener">Report / PDF</a>
+        </div>
+      </div>
+      <dl class="dossier-meta">
+        <dt>Research version</dt><dd>{% if report.version %}{{ report.version.number }} of {{ report.versions|length }}{% else %}Not analyzed yet{% endif %}</dd>
+        <dt>Collected</dt><dd>{{ report.run.finished_at[:16].replace('T',' ') }} UTC</dd>
+        {% if report.profile %}<dt>Analyzed</dt><dd>{{ report.profile.created_at[:16].replace('T',' ') }} UTC</dd><dt>Engine</dt><dd>{{ report.profile.engine }}</dd>{% endif %}
+      </dl>
+    </header>
+    {% if not report.is_latest %}<p class="banner banner-warn">You are viewing an older saved version. Opening it sends nothing to any AI service. <a href="/c/{{ report.company.domain|urlencode }}/{{ section }}">Go to the latest</a></p>{% endif %}
+    {% if report.newer_run %}<p class="banner">A newer collection exists and has not been analyzed. <a href="/c/{{ report.company.domain|urlencode }}/{{ section if section != 'analyze' else 'overview' }}?run={{ report.newer_run }}">View it</a></p>{% endif %}
+    {% for warning in (report.run.warnings|from_json_list) %}<p class="banner banner-warn">{{ warning }}</p>{% endfor %}
+    {% endif %}
+    {% block content %}{% endblock %}
+    <p class="caveat">Statements are AI-written from public web pages. A matching quote shows what a page said, not that it is true or means the same thing. Only you can mark a statement verified.</p>
+  </main>
+</div>
+<div class="tip" role="tooltip" hidden></div>
+</body>
+</html>

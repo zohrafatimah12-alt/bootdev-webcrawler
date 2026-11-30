@@ -14,36 +14,79 @@ SCHEMA = Path(__file__).parent / "schema.sql"
 DEFAULT_DB = Path("data") / "bizlens.db"
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
+BUSY_TIMEOUT_SECONDS = 15
+# Tables whose rows an upgrade must never lose.
+PRESERVED = ("companies", "crawl_runs", "sources", "pages", "claims", "claim_evidence",
+             "products", "competitors", "reports", "analyses", "rejected_items",
+             "claim_basis", "fetch_failures", "comparison_metrics")
+
+
+class DatabaseError(RuntimeError):
+    """The database cannot be used safely. The message is user-facing."""
 
 
 def connect(path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
     if str(path) != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path)
+    connection = sqlite3.connect(path, timeout=BUSY_TIMEOUT_SECONDS)
     connection.row_factory = sqlite3.Row
-    version = connection.execute("PRAGMA user_version").fetchone()[0]
-    if version > SCHEMA_VERSION:
+    try:
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise DatabaseError("This database was created by a newer version of BizLens.")
+        if 0 < version < SCHEMA_VERSION:
+            if str(path) != ":memory:":
+                backup(connection, Path(path), version)
+            _upgrade(connection)
+        connection.execute("PRAGMA foreign_keys = ON")
+        # Only a new database needs the script. Reading must never write.
+        if version == 0:
+            connection.executescript(SCHEMA.read_text(encoding="utf-8"))
+    except BaseException:
         connection.close()
-        raise RuntimeError("this database was created by a newer version of BizLens")
-    if 0 < version < SCHEMA_VERSION:
-        if str(path) != ":memory:":
-            backup(connection, Path(path), version)
-        _upgrade(connection)
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.executescript(SCHEMA.read_text(encoding="utf-8"))
+        raise
     return connection
 
 
-def backup(connection: sqlite3.Connection, path: Path, version: int) -> Path:
-    """Copy the database before changing its structure. Never overwrites."""
+def check(connection: sqlite3.Connection) -> list[str]:
+    """Return consistency problems. An empty list means the checks passed."""
+    problems = [f"integrity: {row[0]}" for row in connection.execute("PRAGMA integrity_check")
+                if row[0] != "ok"]
+    if broken := connection.execute("PRAGMA foreign_key_check").fetchall():
+        problems.append(f"{len(broken)} broken link(s) between records")
+    tables = {row[0] for row in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if {"claim_evidence", "claims", "sources", "crawl_runs"} <= tables:
+        mixed = connection.execute(
+            "SELECT COUNT(*) FROM claim_evidence e JOIN claims c ON c.id = e.claim_id "
+            "JOIN crawl_runs r ON r.id = c.crawl_run_id JOIN sources s ON s.id = e.source_id "
+            "WHERE s.company_id != r.company_id").fetchone()[0]
+        if mixed:
+            problems.append(f"{mixed} evidence link(s) cross companies")
+    return problems
+
+
+def row_counts(connection: sqlite3.Connection) -> dict[str, int]:
+    tables = {row[0] for row in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'")}
+    return {name: connection.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
+            for name in PRESERVED if name in tables}
+
+
+def backup(connection: sqlite3.Connection, path: Path, label: int | str) -> Path:
+    """Write a verified copy next to the database. Never overwrites."""
     folder = path.parent / "backups"
     folder.mkdir(exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
-    target = folder / f"{path.stem}-v{version}-{stamp}.db"
+    name = f"v{label}" if isinstance(label, int) else label
+    target = folder / f"{path.stem}-{name}-{stamp}.db"
     copy = sqlite3.connect(target)
     try:
         connection.backup(copy)
+        if (copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok"
+                or row_counts(copy) != row_counts(connection)):
+            raise DatabaseError("The backup did not verify. Nothing was changed.")
     finally:
         copy.close()
     return target
@@ -59,12 +102,87 @@ def _columns(connection: sqlite3.Connection, table: str) -> set[str]:
     return {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
 
 
+def _rebuild(connection: sqlite3.Connection, table: str, marker: str) -> None:
+    """Recreate a table whose CHECK constraint lacks `marker`, keeping all rows."""
+    current = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+    ).fetchone()[0]
+    if marker in current:
+        return
+    connection.execute(_table_sql(table).replace(
+        f"IF NOT EXISTS {table} (", f"{table}_new ("))
+    shared = [c for c in _columns_in_order(connection, f"{table}_new")
+              if c in _columns(connection, table)]
+    names = ", ".join(shared)
+    connection.execute(f"INSERT INTO {table}_new ({names}) SELECT {names} FROM {table}")
+    connection.execute(f"DROP TABLE {table}")
+    connection.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
+
+
+def _columns_in_order(connection: sqlite3.Connection, table: str) -> list[str]:
+    return [row[1] for row in connection.execute(f"PRAGMA table_info({table})")]
+
+
+def _statements(script: str) -> list[str]:
+    """Split SQL into statements (trigger bodies contain semicolons)."""
+    found, current = [], ""
+    for line in script.splitlines(keepends=True):
+        if not current and (not line.strip() or line.lstrip().startswith("--")):
+            continue
+        current += line
+        if sqlite3.complete_statement(current):
+            found.append(current)
+            current = ""
+    return found
+
+
+def _require_unique_evidence(connection: sqlite3.Connection) -> None:
+    """Refuse to continue if older data has duplicate evidence, rather than
+    deleting anything to make the unique index fit."""
+    tables = {row[0] for row in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "claim_evidence" in tables and connection.execute(
+            "SELECT 1 FROM claim_evidence GROUP BY claim_id, source_id, excerpt "
+            "HAVING COUNT(*) > 1 LIMIT 1").fetchone():
+        raise DatabaseError("The database has duplicate evidence rows. Nothing was changed.")
+
+
 def _upgrade(connection: sqlite3.Connection) -> None:
-    """Upgrade version 1 or 2 to 3 in one transaction, keeping existing rows."""
+    """Upgrade an older database in one transaction, keeping existing rows."""
+    version = connection.execute("PRAGMA user_version").fetchone()[0]
     connection.isolation_level = None   # manage the transaction by hand
     connection.execute("PRAGMA foreign_keys = OFF")
     try:
         connection.execute("BEGIN IMMEDIATE")
+        before = row_counts(connection)
+        if version < 3:
+            _to_version_3(connection)
+        if version < 4:
+            _rebuild(connection, "analyses", "'insights'")
+            _rebuild(connection, "competitors", "'user_rejected'")
+        _require_unique_evidence(connection)
+        # New tables, indexes and triggers are in the current schema script. They
+        # run inside this transaction, so an interrupted upgrade changes nothing.
+        for statement in _statements(SCHEMA.read_text(encoding="utf-8")):
+            if not statement.lstrip().upper().startswith("PRAGMA"):
+                connection.execute(statement)
+        after = row_counts(connection)
+        if any(after.get(name, 0) < count for name, count in before.items()):
+            raise DatabaseError("The upgrade would lose rows. Nothing was changed.")
+
+        if connection.execute("PRAGMA foreign_key_check").fetchall():
+            raise RuntimeError("upgrade would break links between records")
+        connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        connection.execute("COMMIT")
+    except BaseException:
+        if connection.in_transaction:
+            connection.execute("ROLLBACK")
+        connection.close()
+        raise
+    connection.isolation_level = ""
+
+
+def _to_version_3(connection: sqlite3.Connection) -> None:
         for table in ("analyses", "claim_basis", "rejected_items"):
             connection.execute(_table_sql(table))
 
@@ -109,17 +227,6 @@ def _upgrade(connection: sqlite3.Connection) -> None:
                     "INSERT INTO rejected_items (analysis_id, section, statement, reason) "
                     "VALUES (?, ?, ?, ?)",
                     (analysis_id, item["section"], item["statement"], item["reason"]))
-
-        if connection.execute("PRAGMA foreign_key_check").fetchall():
-            raise RuntimeError("upgrade would break links between records")
-        connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        connection.execute("COMMIT")
-    except BaseException:
-        if connection.in_transaction:
-            connection.execute("ROLLBACK")
-        connection.close()
-        raise
-    connection.isolation_level = ""
 
 
 def save_crawl(connection: sqlite3.Connection, result: "CrawlResult") -> int:

@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block heading %}Business insights{% endblock %}
+{% block content %}{% set kind = 'insights' %}{% include "reasoned.html" %}
+<section class="card">
+  <h2>What information is missing</h2>
+  <p class="muted">Computed from the report fields, without AI. Missing here does not mean the company lacks it.</p>
+  {% if gaps %}<div class="table-wrap" tabindex="0"><table><thead><tr><th>Area</th><th>Topic</th><th>Status</th></tr></thead><tbody>
+  {% for g in gaps %}<tr><td>{{ g.area }}</td><td>{{ g.title }}</td><td>{{ g.message }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p>Every company, business and product field has at least one statement.</p>{% endif %}
+</section>
+{% endblock %}

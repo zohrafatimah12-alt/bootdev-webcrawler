@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% import "macros.html" as m %}
+{% block heading %}Version {{ old.version.number }} → version {{ new.version.number }}{% endblock %}
+{% block content %}
+<p class="banner">This compares saved text. “Changed” pairs similar statements in the same section; it does not judge whether their meaning changed. A missing statement may mean the new analysis did not report it.</p>
+{{ m.metrics([('Added', diff.added|length), ('Removed', diff.removed|length), ('Changed wording', diff.changed|length), ('Changed state or quotes', diff.status_changed|length), ('Unchanged', diff.unchanged|length)]) }}
+{% for key, title in [('added','Added'), ('removed','Removed'), ('changed','Changed wording'), ('status_changed','Changed verification state or quotes'), ('unchanged','Unchanged')] %}
+<details class="card" {% if key != 'unchanged' and diff[key] %}open{% endif %}><summary><strong>{{ title }}</strong> ({{ diff[key]|length }})</summary>
+  {% if not diff[key] %}<p class="empty">None.</p>{% endif %}
+  {% for item in diff[key] %}<div class="diff-row diff-{{ key }}"><p class="mono-label">{{ item.section|section_name }}</p><div class="diff-sides">
+    {% for side, label, c in [('old', 'Version ' ~ old.version.number, item.old), ('new', 'Version ' ~ new.version.number, item.new)] %}
+    <div><p class="muted">{{ label }}</p>{% if c %}<p>{{ m.badge(c) }}</p><p>{{ c.statement }}</p>{% for e in c.evidence %}{{ m.quote(e) }}{% endfor %}{% else %}<p class="empty">Not in this version.</p>{% endif %}</div>{% endfor %}
+  </div></div>{% endfor %}
+</details>
+{% endfor %}
+{% endblock %}

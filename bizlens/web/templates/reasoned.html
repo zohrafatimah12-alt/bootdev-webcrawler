@@ -1,0 +1,22 @@
+{% import "macros.html" as m %}
+{% set data = report[kind] %}
+{% set back = '/c/' ~ (report.company.domain|urlencode) ~ '/' ~ kind ~ '?' ~ scope %}
+{% if not data.analysis %}
+<div class="card blank"><span class="blank-mark" aria-hidden="true"></span><h2>Not analyzed yet</h2>
+  <p>This step reasons only from reviewed claims. {{ report.usable_claims }} of the 3 needed are available{% if report.usable_claims < 3 %}. Review flagged claims on the Evidence page, or run a new company analysis{% endif %}.</p>
+  <a class="btn" href="/c/{{ report.company.domain|urlencode }}/analyze?step={{ kind }}&amp;{{ scope }}">Preview {{ 'SWOT' if kind == 'swot' else 'insights' }} request</a></div>
+{% else %}
+{% if data.stale %}<p class="banner banner-warn">Out of date: the company analysis changed after this was made.</p>{% endif %}
+{% endif %}
+<p class="legend">{{ m.tag('unverified', 'Interpretation') }} a reading of the evidence &nbsp; {{ m.tag('hypothesis', 'Hypothesis') }} an untested possibility to investigate. Neither is a documented fact.</p>
+<nav class="overview-tiles {{ 'overview-swot' if kind == 'swot' }}" aria-label="Jump to category">
+  {% for g in data.groups %}<a class="tile tone-{{ g.key }}" href="#field-{{ g.section|replace(':','-') }}"><span class="tile-no">{{ "%02d"|format(loop.index) }}</span><strong>{{ g.title }}</strong>
+    <span class="tile-dots" aria-hidden="true">{% for c in g.claims %}<i class="dot v-{{ c|verification }}"></i>{% endfor %}</span>
+    <small>{% if g.claims %}{{ g.claims|length }} statement{{ 's' if g.claims|length != 1 }}{% else %}{{ g.message }}{% endif %}</small></a>{% endfor %}
+</nav>
+{% if data.analysis %}{{ m.filter_bar(filters, wanted, back) }}{% endif %}
+<div class="{{ 'swot-grid' if kind == 'swot' else 'grid' }}">
+  {% for g in data.groups %}<div class="group tone-{{ g.key }}">{{ m.field(g, wanted, csrf if data.analysis else '', back) }}</div>{% endfor %}
+</div>
+{% if wanted and not (data.groups|map(attribute='claims')|sum(start=[])|selectattr_status(wanted)) %}<p class="card empty">No statements have this status.</p>{% endif %}
+{{ m.rejected_list(data.rejected) }}
