@@ -2,11 +2,10 @@
 
 Off unless BIZLENS_PUBLIC_HOST is set. Then:
 - only that host name is answered (plus /healthz for the platform's checks);
-- visitors can collect websites within small limits, browse, compare and export;
-- only the owner, signed in with BIZLENS_OWNER_CODE, can send anything to Gemini,
-  record review decisions, change competitors or see settings;
-- Gemini requests have a daily cap counted from the database, so restarts do not
-  reset it.
+- every visitor gets a private workspace (web/workspaces.py) and can collect,
+  analyze with AI, compare, review and export within shared limits (web/quota.py);
+- only the owner, signed in with BIZLENS_OWNER_CODE, can open Settings and see
+  usage. The owner cannot open visitors' workspaces through the site.
 """
 
 from __future__ import annotations
@@ -15,35 +14,27 @@ import hashlib
 import hmac
 import os
 import re
-import secrets
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from aiohttp import web
+
+from bizlens.web.quota import Limits
 
 OWNER_COOKIE = "bizlens_owner"
 SESSION_SECONDS = 12 * 3600
 MIN_CODE_LENGTH = 24
-HOST_PATTERN = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
-
-
-def _int(environment, name: str, default: int, low: int, high: int) -> int:
-    try:
-        return max(low, min(high, int(environment.get(name, default))))
-    except ValueError:
-        return default
+MIN_SECRET_LENGTH = 32
+HOST_PATTERN = re.compile(
+    r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
 
 
 @dataclass
 class PublicConfig:
     host: str
     owner_code: str
-    max_pages: int = 10
-    max_extra_urls: int = 2
-    visitor_collections_per_hour: int = 3
-    site_collections_per_hour: int = 10
-    gemini_per_day: int = 5
-    secret: bytes = field(default_factory=lambda: secrets.token_bytes(32))
+    secret: bytes
+    limits: Limits
 
     @classmethod
     def from_environment(cls, environment=os.environ) -> "PublicConfig | None":
@@ -57,14 +48,12 @@ class PublicConfig:
         if len(code) < MIN_CODE_LENGTH:
             raise ValueError(f"Public mode needs BIZLENS_OWNER_CODE of at least "
                              f"{MIN_CODE_LENGTH} characters.")
-        return cls(
-            host, code,
-            max_pages=_int(environment, "BIZLENS_PUBLIC_MAX_PAGES", 10, 1, 20),
-            visitor_collections_per_hour=_int(
-                environment, "BIZLENS_VISITOR_COLLECTIONS_PER_HOUR", 3, 1, 10),
-            site_collections_per_hour=_int(
-                environment, "BIZLENS_SITE_COLLECTIONS_PER_HOUR", 10, 1, 30),
-            gemini_per_day=_int(environment, "BIZLENS_GEMINI_DAILY_LIMIT", 5, 0, 20))
+        secret = environment.get("BIZLENS_SECRET_KEY", "")
+        if len(secret) < MIN_SECRET_LENGTH or secret == code:
+            raise ValueError(f"Public mode needs BIZLENS_SECRET_KEY of at least "
+                             f"{MIN_SECRET_LENGTH} characters, different from the owner code. "
+                             "It keeps visitors' workspace cookies valid across restarts.")
+        return cls(host, code, secret.encode(), Limits.from_environment(environment))
 
     # ---- owner session -------------------------------------------------------
 
@@ -72,10 +61,14 @@ class PublicConfig:
         return hmac.compare_digest(hashlib.sha256(sent.encode()).digest(),
                                    hashlib.sha256(self.owner_code.encode()).digest())
 
+    def _owner_signature(self, expires: str) -> str:
+        # The owner code is part of the key, so changing it signs everyone out.
+        key = self.secret + hashlib.sha256(self.owner_code.encode()).digest()
+        return hmac.new(key, f"owner:{expires}".encode(), "sha256").hexdigest()
+
     def session_value(self, now: float | None = None) -> str:
-        expires = int((now or time.time()) + SESSION_SECONDS)
-        signature = hmac.new(self.secret, f"owner:{expires}".encode(), "sha256").hexdigest()
-        return f"{expires}.{signature}"
+        expires = str(int((now or time.time()) + SESSION_SECONDS))
+        return f"{expires}.{self._owner_signature(expires)}"
 
     def session_valid(self, value: str | None, now: float | None = None) -> bool:
         if not value or "." not in value:
@@ -83,12 +76,11 @@ class PublicConfig:
         expires, signature = value.split(".", 1)
         if not expires.isdigit() or int(expires) < (now or time.time()):
             return False
-        expected = hmac.new(self.secret, f"owner:{expires}".encode(), "sha256").hexdigest()
-        return hmac.compare_digest(signature, expected)
+        return hmac.compare_digest(signature, self._owner_signature(expires))
 
 
 class RateLimiter:
-    """Counts events per key in a sliding window (memory only)."""
+    """Counts events per key in a sliding window (memory only; sign-in attempts)."""
 
     def __init__(self):
         self.events: dict[str, list[float]] = {}
@@ -117,7 +109,7 @@ def client_ip(request: web.Request) -> str:
 
 
 def gemini_requests_last_day(connection) -> int:
-    """Analyses sent in the last 24 hours, whatever their outcome."""
+    """Analyses saved in one database in the last 24 hours, whatever the outcome."""
     return connection.execute(
         "SELECT count(*) FROM analyses WHERE engine != 'python-recheck' "
         "AND created_at >= strftime('%Y-%m-%dT%H:%M:%S', 'now', '-1 day')").fetchone()[0]

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Privacy{% endblock %}
+{% block content %}
+<header class="dossier dossier-plain"><div class="dossier-main"><p class="crumbs">Workspace / Privacy</p><h1>Privacy notice</h1></div></header>
+<section class="card"><h2>What BizLens collects</h2>
+<ul>
+  <li><strong>Website pages you ask for.</strong> The public text, titles, descriptions and addresses of up to the allowed number of pages of each website you enter.</li>
+  <li><strong>Your research.</strong> Analyses, review decisions, competitors and notes you add, in your own workspace.</li>
+  {% if public %}<li><strong>A workspace cookie.</strong> A random identifier that links your browser to your workspace. There is no account, name or e-mail address.</li>
+  <li><strong>Usage counts for limits.</strong> The time of each collection and AI request, the website's domain, your workspace identifier and a keyed hash of your internet address (not the address itself).</li>{% endif %}
+</ul></section>
+<section class="card"><h2>Where it goes</h2>
+<ul>
+  {% if public %}<li>Your workspace is a separate database file. Other visitors cannot open it through this site. The site owner can technically access stored files on the server and in the backup service, but the site gives the owner no screen to browse them.</li>
+  <li>Workspaces are copied to Turso (a database service, part of Supabase) so they survive restarts. The site runs on Render.</li>{% endif %}
+  <li>When you choose to run an AI analysis, the previewed page text is sent to Google Gemini on its free tier. Google may use free-tier content to improve its products, and people may review it. Contact details are filtered first, but some personal names may remain. Do not analyze pages with information you would not want Google to see.</li>
+  <li>Fonts are loaded from Google Fonts, so your browser contacts Google when pages load.</li>
+</ul></section>
+<section class="card"><h2>How long it is kept</h2>
+<p>{% if public %}Research stays until the site owner removes it. There is currently no automatic deletion and no way for the site to delete a single workspace on request, because there are no accounts to prove ownership. If you clear your cookie, your workspace remains stored but you can no longer open it.{% else %}Everything stays in the database file on this computer until you delete it.{% endif %}</p>
+</section>
+<section class="card"><h2>Who may use it</h2><p>{% if public %}You must be 18 or older. AI analysis is not offered to people in the European Economic Area, Switzerland or the United Kingdom, because Google's free tier does not allow it there.{% else %}This copy runs only on this computer.{% endif %}</p></section>
+{% endblock %}

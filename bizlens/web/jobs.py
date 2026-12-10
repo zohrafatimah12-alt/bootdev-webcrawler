@@ -13,7 +13,7 @@ from urllib.parse import quote, urlsplit
 
 from bizlens import db
 from bizlens.analysis import service
-from bizlens.analysis.provider import ProviderError
+from bizlens.analysis.provider import ProviderError, QuotaExceededError
 from bizlens.collector import SafeCrawler
 
 MAX_KEPT = 20
@@ -52,6 +52,8 @@ class Job:
     message: str = "Starting"
     result_url: str = ""
     max_pages: int = 0
+    db_path: str = ""              # the database this job writes to
+    workspace: str = ""            # public mode: the visitor workspace that owns it
     crawler: SafeCrawler | None = field(default=None, repr=False)
     task: asyncio.Task | None = field(default=None, repr=False)
 
@@ -127,13 +129,14 @@ class JobManager:
         self._ids = itertools.count(1)
         self._starts: dict[str, list[float]] = {kind: [] for kind in LIMITS}
         self.limits: dict[str, int] = {}   # overrides of LIMITS (public mode)
-        self.on_change = None          # called after every job (saving copies)
+        self.on_change = None          # called with the job after it ends (saving copies)
+        self.on_quota = None           # called when Gemini reports its quota is used up
 
     @property
     def active(self) -> Job | None:
         return next((j for j in self.jobs.values() if j.status == "running"), None)
 
-    def _start(self, kind: str, title: str, work) -> Job:
+    def _start(self, kind: str, title: str, work, db_path=None, workspace: str = "") -> Job:
         if self.active:
             raise JobBusy(f"Wait for the current job to finish: {self.active.title}")
         now = time.monotonic()
@@ -143,7 +146,8 @@ class JobManager:
             raise JobBusy(f"Hourly limit reached ({limit} {kind} jobs). "
                           "Try again later.")
         self._starts[kind] = [*recent, now]
-        job = Job(next(self._ids), kind, title)
+        job = Job(next(self._ids), kind, title, db_path=str(db_path or self.db_path),
+                  workspace=workspace)
         self.jobs[job.id] = job
         while len(self.jobs) > MAX_KEPT:
             del self.jobs[next(iter(self.jobs))]
@@ -154,7 +158,7 @@ class JobManager:
         if job.attempt_id is None:
             return
         try:
-            record_end(self.db_path, job.attempt_id, status, job.message)
+            record_end(job.db_path, job.attempt_id, status, job.message)
         except Exception as error:   # the job result still reaches the user
             log.error("could not record job %s: %s", job.id, type(error).__name__)
 
@@ -163,7 +167,7 @@ class JobManager:
             await self._attempt(job, work)
         finally:
             if self.on_change:
-                self.on_change()
+                self.on_change(job)
 
     async def _attempt(self, job: Job, work) -> None:
         try:
@@ -179,6 +183,8 @@ class JobManager:
             return
         except ProviderError as error:
             job.status, job.message = "failed", str(error)
+            if isinstance(error, QuotaExceededError) and self.on_quota:
+                self.on_quota()
         except Exception as error:   # never leave a job spinning
             # Only the type is logged: messages could contain request details.
             log.error("job %s failed: %s", job.id, type(error).__name__)
@@ -195,9 +201,10 @@ class JobManager:
         job.task.cancel()
         return True
 
-    def collect(self, url: str, max_pages: int, extra_urls: list[str]) -> Job:
+    def collect(self, url: str, max_pages: int, extra_urls: list[str], db_path=None,
+                workspace: str = "") -> Job:
         async def work(job: Job) -> None:
-            job.attempt_id = record_start(self.db_path, url)
+            job.attempt_id = record_start(job.db_path, url)
             options = {"delay": MIN_DELAY, **self.collector_options}
             async with SafeCrawler(url, max_pages=max_pages, extra_urls=extra_urls,
                                    **options) as crawler:
@@ -213,22 +220,25 @@ class JobManager:
                 job.message = (f"{reason}{detail}. Nothing was saved. "
                                "BizLens does not bypass website protections.")
                 return
-            connection = db.connect(self.db_path)
+            connection = db.connect(job.db_path)
             try:
                 run_id = db.save_crawl(connection, result)
             finally:
                 connection.close()
-            record_end(self.db_path, job.attempt_id, "saved",
+            record_end(job.db_path, job.attempt_id, "saved",
                        f"{len(result.pages)} page(s) saved", run_id, result.domain)
             job.result_url = f"/c/{quote(result.domain)}/overview?run={run_id}"
             job.status = "done"
             job.message = (f"Saved {len(result.pages)} page(s). No AI analysis has run; "
                            "start it from the company page when you choose.")
-        return self._start("collect", f"Collecting {url}", work)
+        return self._start("collect", f"Collecting {url}", work, db_path, workspace)
 
-    def analyze(self, domain: str, run_id: int, step: str) -> Job:
+    def analyze(self, domain: str, run_id: int, step: str, db_path=None,
+                workspace: str = "") -> Job:
+        path = str(db_path or self.db_path)
+
         def blocking() -> None:
-            connection = db.connect(self.db_path)
+            connection = db.connect(path)
             try:
                 provider = self.provider_factory()
                 if step == "profile":
@@ -244,7 +254,8 @@ class JobManager:
             section = {"profile": "overview"}.get(step, step)
             job.result_url = f"/c/{quote(domain)}/{section}?run={run_id}"
             job.status, job.message = "done", "Analysis saved after the evidence checks."
-        return self._start("analysis", f"Analyzing {domain} ({step})", work)
+        return self._start("analysis", f"Analyzing {domain} ({step})", work, db_path,
+                           workspace)
 
     async def close(self) -> None:
         tasks = [j.task for j in self.jobs.values() if j.task and not j.task.done()]

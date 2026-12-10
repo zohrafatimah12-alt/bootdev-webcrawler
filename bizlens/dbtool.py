@@ -115,9 +115,10 @@ def turso_command(args, parser) -> int:
             return 1
         if args.action == "turso-status":
             status = store.status()
-            print(f"{status['snapshots']} snapshot(s), {status['stored_bytes']:,} bytes stored, "
+            print(f"{status['snapshots']} snapshot(s) of {status['files']} file(s), "
+                  f"{status['stored_bytes']:,} bytes stored, "
                   f"{status['rows_written_this_month']} rows written by BizLens this month.")
-            print(f"Latest: {status['latest'] or 'none'}")
+            print(f"Latest copy of the single database ('main'): {status['latest'] or 'none'}")
             return 0
         if args.action == "turso-pull":
             if not args.to:

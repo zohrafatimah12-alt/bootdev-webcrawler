@@ -38,6 +38,10 @@ from bizlens.web.public import (
     client_ip,
     gemini_requests_last_day,
 )
+from bizlens.web.quota import Quota
+from bizlens.web import workspaces as workspace_cookies
+from bizlens.web.workspaces import Workspaces
+from bizlens.analysis import store as analysis_store
 from bizlens.web.security import (
     CSRF_KEY,
     HOSTS_KEY,
@@ -62,9 +66,8 @@ NONCES_KEY = web.AppKey("send_nonces", dict)
 PUBLIC_KEY = web.AppKey("public", object)          # PublicConfig or None
 LIMITER_KEY = web.AppKey("limiter", RateLimiter)
 PERSIST_KEY = web.AppKey("persist", Persister)
-JOB_IPS_KEY = web.AppKey("job_ips", dict)
-# Changes that only the owner may make in public mode.
-OWNER_ONLY_POST = ("/review", "/analyze", "/competitors", "/competitors/status")
+WORKSPACES_KEY = web.AppKey("workspaces", object)   # Workspaces or None
+QUOTA_KEY = web.AppKey("quota", object)             # Quota or None
 MAX_NONCES = 200
 EVIDENCE_PAGE_SIZE = 25
 log = logging.getLogger("bizlens.web")
@@ -117,13 +120,26 @@ def templates() -> Environment:
 
 
 def connect(request: web.Request):
-    return db.connect(request.app[DB_KEY])
+    """The database of this request: the visitor's own workspace in public mode."""
+    return db.connect(request.get("db_path") or request.app[DB_KEY])
+
+
+def workspace_of(request: web.Request) -> str:
+    return request.get("workspace", "")
+
+
+def visible_job(request: web.Request, job):
+    """Jobs are private to the workspace that started them."""
+    return job if job is not None and job.workspace == workspace_of(request) else None
 
 
 def render(request: web.Request, name: str, status: int = 200, **context) -> web.Response:
     html = request.app[TEMPLATES_KEY].get_template(name).render(
         csrf=request.app[CSRF_KEY], path=request.path, sections=SECTIONS, dict=dict,
-        active_job=request.app[JOBS_KEY].active, owner=is_owner(request),
+        active_job=visible_job(request, request.app[JOBS_KEY].active),
+        other_job=bool(request.app[JOBS_KEY].active)
+        and not visible_job(request, request.app[JOBS_KEY].active),
+        owner=is_owner(request),
         public=request.app[PUBLIC_KEY], saving_paused=request.app[PERSIST_KEY].paused,
         **context)
     return web.Response(text=html, content_type="text/html", status=status)
@@ -397,8 +413,9 @@ async def settings_page(request):
         confirmed=settings.free_tier_confirmed, model=model,
         model_allowed=model in ALLOWED_FREE_MODELS, allowed=ALLOWED_FREE_MODELS,
         checked=FREE_TIER_CHECKED, env_path=str(ENV_FILE),
-        db_path=str(request.app[DB_KEY]), storage=storage_status(request),
-        gemini_today=gemini_today(request))
+        db_path=str(request.get("db_path") or request.app[DB_KEY]),
+        storage=storage_status(request), gemini_today=gemini_today(request),
+        usage=request.app[QUOTA_KEY].usage() if request.app[QUOTA_KEY] else None)
 
 
 def storage_status(request) -> dict:
@@ -421,7 +438,16 @@ def collection_limits(request) -> dict:
     config = request.app[PUBLIC_KEY]
     if config is None or is_owner(request):
         return {"max_pages": MAX_PAGES, "max_extra": MAX_EXTRA_URLS}
-    return {"max_pages": config.max_pages, "max_extra": config.max_extra_urls}
+    return {"max_pages": config.limits.max_pages, "max_extra": config.limits.max_extra_urls}
+
+
+def visitor_of(request) -> str:
+    return request.app[WORKSPACES_KEY].visitor_hash(client_ip(request))
+
+
+def target_domain(url: str) -> str:
+    host = urlsplit(url if "://" in url else f"https://{url}").hostname or ""
+    return host.removeprefix("www.")
 
 
 # ---- collection and analysis ---------------------------------------------
@@ -446,28 +472,35 @@ async def start_collection(request):
             return message_page(
                 request, "Address not allowed",
                 f"{address} is not a public web address that BizLens can collect.")
-    config = request.app[PUBLIC_KEY]
-    if config and not is_owner(request):
+    config, quota = request.app[PUBLIC_KEY], request.app[QUOTA_KEY]
+    workspace, domain = workspace_of(request), target_domain(url)
+    if config is not None:
         if request.app[JOBS_KEY].active:
-            return message_page(request, "A job is running",
-                                "Wait for the current collection to finish.", 409)
-        if not request.app[LIMITER_KEY].allow(
-                f"collect:{client_ip(request)}", config.visitor_collections_per_hour, 3600):
-            return message_page(
-                request, "Limit reached",
-                f"This demo allows {config.visitor_collections_per_hour} collections "
-                "per visitor per hour. Try again later.", 429)
+            return message_page(request, "Another job is running",
+                                "BizLens runs one job at a time for everyone. Try again in "
+                                "a minute. Nothing was started.", 409)
+        if request.app[WORKSPACES_KEY].size_mb(workspace) >= config.limits.workspace_mb:
+            return message_page(request, "Workspace full",
+                                "Your workspace has reached its size limit. Export what you "
+                                "need; nothing was started.", 413)
+        if reason := quota.collect_refusal(workspace, visitor_of(request), domain,
+                                           is_owner(request)):
+            return message_page(request, "Limit reached", f"{reason} Nothing was started.", 429)
     try:
         job = request.app[JOBS_KEY].collect(
-            url, max(1, min(max_pages, limits["max_pages"])), extras)
+            url, max(1, min(max_pages, limits["max_pages"])), extras,
+            db_path=request.get("db_path"), workspace=workspace)
     except JobBusy as error:
         return message_page(request, "A job is running", str(error), 409)
-    request.app[JOB_IPS_KEY][job.id] = client_ip(request)
+    if quota is not None:
+        quota.record("collect", workspace, visitor_of(request), domain)
+        request.app[PERSIST_KEY].schedule("control", quota.path)
     raise web.HTTPSeeOther(f"/jobs/{job.id}")
 
 
 def find_job(request):
-    job = request.app[JOBS_KEY].jobs.get(integer(request.match_info["job"], -1))
+    job = visible_job(request, request.app[JOBS_KEY].jobs.get(
+        integer(request.match_info["job"], -1)))
     if job is None:
         raise web.HTTPNotFound(
             text="That job is no longer tracked. Saved results are under Reports.")
@@ -480,10 +513,6 @@ async def job_page(request):
 
 async def job_cancel(request):
     job = find_job(request)
-    if not is_owner(request) and request.app[JOB_IPS_KEY].get(job.id) != client_ip(request):
-        return message_page(request, "Cannot cancel",
-                            "Only the visitor who started this collection can cancel it.",
-                            403, back=f"/jobs/{job.id}")
     if not request.app[JOBS_KEY].cancel(job):
         return message_page(request, "Cannot cancel",
                             "Only a running website collection can be cancelled.",
@@ -510,6 +539,12 @@ def build_preview(connection, run_id: int, step: str) -> dict:
     return {"pages": pages, "claim_count": claim_count, "system": parts[0],
             "prompt": parts[1], "hash": payload_hash(parts),
             "characters": len(parts[0]) + len(parts[1])}
+
+
+def already_analyzed(connection, run_id: int, step: str) -> bool:
+    """A saved result for this collection and step exists (visitors re-send nothing)."""
+    found = analysis_store.latest(connection, run_id, step)
+    return found is not None and found["status"] == "saved"
 
 
 def readiness(settings) -> list[str]:
@@ -551,6 +586,8 @@ async def analyze_preview(request):
         connection.close()
     settings = request.app[SETTINGS_KEY]()
     problems = readiness(settings)
+    if problems and request.app[PUBLIC_KEY] is not None and not is_owner(request):
+        problems = ["AI analysis is not available on this server right now."]
     if preview and not problems:
         preview["nonce"] = issue_nonce(request, preview["hash"])
     return render(request, "analyze.html", report=context, section="analyze",
@@ -573,9 +610,21 @@ async def analyze_start(request):
         if form.get("consent") != "send-one-request":
             return message_page(request, "Confirmation needed",
                                 "Tick the confirmation box. Nothing was sent.", back=back)
+        public = request.app[PUBLIC_KEY] is not None
+        if public and form.get("eligible") != "yes":
+            return message_page(request, "Confirmation needed",
+                                "Confirm that you are 18 or older and not in the EEA, "
+                                "Switzerland or the UK. Nothing was sent.", back=back)
         if problems := readiness(request.app[SETTINGS_KEY]()):
+            if public and not is_owner(request):
+                problems = ["AI analysis is not available on this server right now."]
             return message_page(request, "Gemini is not set up",
                                 " ".join(problems) + " Nothing was sent.", back=back)
+        if public and not is_owner(request) and already_analyzed(connection, run_id, step):
+            return message_page(request, "Already analyzed",
+                                "This collection already has a saved result for this step. "
+                                "Collect a new version to analyze again. Nothing was sent.",
+                                409, back)
         try:
             preview = build_preview(connection, run_id, step)
         except ProviderError as problem:
@@ -595,17 +644,22 @@ async def analyze_start(request):
     if request.app[JOBS_KEY].active:
         return message_page(request, "A job is running",
                             "Wait for it to finish. Nothing was sent.", 409, back)
-    config = request.app[PUBLIC_KEY]
-    if config is not None and gemini_today(request) >= config.gemini_per_day:
-        return message_page(
-            request, "Daily limit reached",
-            f"This server sends at most {config.gemini_per_day} Gemini requests a day. "
-            "Nothing was sent.", 429, back)
+    quota = request.app[QUOTA_KEY]
+    if quota is not None and (reason := quota.ai_refusal(
+            workspace_of(request), visitor_of(request), is_owner(request))):
+        return message_page(request, "AI limit reached", f"{reason} Nothing was sent.",
+                            429, back)
     del nonces[nonce]
     try:
-        job = request.app[JOBS_KEY].analyze(domain, run_id, step)
+        job = request.app[JOBS_KEY].analyze(domain, run_id, step,
+                                            db_path=request.get("db_path"),
+                                            workspace=workspace_of(request))
     except JobBusy as error:
         return message_page(request, "Not started", str(error), 409, back)
+    if quota is not None:
+        # Counted when sent, so failed and refused requests use the allowance too.
+        quota.record("gemini", workspace_of(request), visitor_of(request), domain)
+        request.app[PERSIST_KEY].schedule("control", quota.path)
     raise web.HTTPSeeOther(f"/jobs/{job.id}")
 
 
@@ -733,36 +787,57 @@ async def error_pages(request, handler):
     return response
 
 
-# ---- public mode: owner sign-in and saving copies ---------------------------
+# ---- public mode: workspaces, owner sign-in and saving copies -------------
 
 def owner_only(request: web.Request) -> bool:
-    if request.method == "GET":
-        return request.path == "/settings"
-    return request.path == "/review" or (
-        request.path.startswith("/c/") and request.path.endswith(OWNER_ONLY_POST))
+    return request.method == "GET" and request.path == "/settings"
 
 
 @web.middleware
 async def public_rules(request, handler):
-    """Owner-only changes, refusing changes while saving is paused, and saving
-    a copy after every change."""
+    """Picks the visitor's private workspace, keeps Settings for the owner,
+    refuses changes while saving is paused and saves a copy after each change."""
+    app, new_cookie = request.app, None
+    workspaces = app[WORKSPACES_KEY]
     changes = request.method == "POST" and not request.path.startswith("/owner")
+    if workspaces is not None and not request.path.startswith(("/static/", "/vendor/")):
+        workspace = workspaces.verify(request.cookies.get(workspace_cookies.COOKIE))
+        if workspace is None:
+            workspace = new_cookie = Workspaces.new_id()
+        request["workspace"] = workspace
+        if changes and not app[PERSIST_KEY].paused:
+            request["db_path"] = str(await workspaces.write_path(workspace))
+        elif new_cookie:
+            request["db_path"] = str(workspaces.template)
+        else:
+            request["db_path"] = str(await workspaces.read_path(workspace))
     if owner_only(request) and not is_owner(request):
         return message_page(request, "Owner only",
-                            "On this public demo only the owner can do this. "
-                            "Nothing was changed.", 403, back="/owner")
-    if changes and (reason := request.app[PERSIST_KEY].paused):
+                            "Settings are only for the owner of this site.", 403, back="/owner")
+    if changes and (reason := app[PERSIST_KEY].paused):
         return message_page(request, "Saving is paused",
                             f"{reason} Nothing was changed or charged.", 503)
+
+    def finish(response):
+        if new_cookie:
+            response.set_cookie(
+                workspace_cookies.COOKIE, workspaces.sign(new_cookie),
+                max_age=workspace_cookies.COOKIE_SECONDS, httponly=True,
+                secure=app[HTTPS_KEY], samesite="Lax", path="/")
+        if changes and response.status < 400:
+            if workspaces is not None:
+                app[PERSIST_KEY].schedule(Workspaces.name(request["workspace"]),
+                                          request["db_path"])
+            else:
+                app[PERSIST_KEY].schedule()
+        return response
     try:
         response = await handler(request)
     except web.HTTPException as error:
-        if changes and 300 <= error.status < 400:
-            request.app[PERSIST_KEY].schedule()
+        if error.status < 400:
+            finish(error)
         raise
-    if changes and response.status < 400:
-        request.app[PERSIST_KEY].schedule()
-    return response
+    return finish(response)
 
 
 async def owner_page(request):
@@ -781,7 +856,7 @@ async def owner_sign_in(request):
     form = await request.post()
     if not config.code_matches(text_field(form, "code", 500)):
         return message_page(request, "Not signed in", "That code is not correct.", 403, "/owner")
-    response = web.HTTPSeeOther("/research")
+    response = web.HTTPSeeOther("/settings")
     response.set_cookie(OWNER_COOKIE, config.session_value(), max_age=SESSION_SECONDS,
                         httponly=True, secure=request.app[HTTPS_KEY], samesite="Strict",
                         path="/")
@@ -794,6 +869,14 @@ async def owner_sign_out(request):
     raise response
 
 
+async def guide_page(request):
+    return render(request, "guide.html")
+
+
+async def privacy_page(request):
+    return render(request, "privacy.html")
+
+
 def create_app(
     db_path: str | Path = db.DEFAULT_DB,
     *,
@@ -803,7 +886,10 @@ def create_app(
     public: PublicConfig | None = None,
     snapshots: turso.SnapshotStore | None = None,
     https: bool = False,
+    workspaces_root: str | Path | None = None,
 ) -> web.Application:
+    """Local mode uses `db_path`. Public mode keeps each visitor's research in its
+    own file under `workspaces_root` and never opens `db_path`."""
     def default_provider():
         settings = settings_loader()
         return make_provider(settings, check_model(settings.gemini_model or DEFAULT_MODEL))
@@ -813,20 +899,41 @@ def create_app(
     app[NONCES_KEY] = {}
     app[PUBLIC_KEY] = public
     app[LIMITER_KEY] = RateLimiter()
-    app[JOB_IPS_KEY] = {}
     app[HTTPS_KEY] = https
-    app[PERSIST_KEY] = Persister(snapshots, db_path)
+    app[WORKSPACES_KEY] = app[QUOTA_KEY] = None
     if public is not None:
+        root = Path(workspaces_root or Path(db_path).parent / "workspaces")
+        app[WORKSPACES_KEY] = Workspaces(root, public.secret, snapshots)
+        control = root / "control.db"
+        if snapshots is not None and "control" not in snapshots.base_ids:
+            # Shared limits come back from Turso first, so a restart cannot reset
+            # them. An existing local file is kept and saving is paused instead.
+            log.info("limits: %s", snapshots.restore(control, "control"))
+        app[QUOTA_KEY] = Quota(control, public.limits)
         app[HOSTS_KEY] = frozenset({public.host})
+        db_path = app[WORKSPACES_KEY].template      # never the owner's database
+        app[PERSIST_KEY] = Persister(snapshots)
+    else:
+        app[PERSIST_KEY] = Persister(snapshots, db_path)
     app[CSRF_KEY] = new_token()
     app[DB_KEY] = str(db_path)
     app[TEMPLATES_KEY] = templates()
     app[SETTINGS_KEY] = settings_loader
     app[JOBS_KEY] = JobManager(str(db_path), provider_factory or default_provider,
                                collector_options)
-    app[JOBS_KEY].on_change = app[PERSIST_KEY].schedule
-    if public is not None:
-        app[JOBS_KEY].limits["collect"] = public.site_collections_per_hour
+
+    def job_ended(job):
+        if public is None:
+            app[PERSIST_KEY].schedule()
+        elif job.workspace:
+            app[PERSIST_KEY].schedule(Workspaces.name(job.workspace), job.db_path)
+
+    def quota_used_up():
+        if app[QUOTA_KEY] is not None:
+            app[QUOTA_KEY].pause_ai("Google reported that the free quota is used up.")
+            app[PERSIST_KEY].schedule("control", app[QUOTA_KEY].path)
+    app[JOBS_KEY].on_change = job_ended
+    app[JOBS_KEY].on_quota = quota_used_up
 
     get, post = app.router.add_get, app.router.add_post
     get("/", landing)
@@ -834,6 +941,8 @@ def create_app(
     get("/compare", compare_page)
     get("/evidence", evidence_library)
     get("/healthz", health)
+    get("/guide", guide_page)
+    get("/privacy", privacy_page)
     get("/owner", owner_page)
     post("/owner", owner_sign_in)
     post("/owner/sign-out", owner_sign_out)
@@ -891,6 +1000,20 @@ def main() -> None:
         host, port = "0.0.0.0", int(environment.get("PORT", args.port))
         if snapshots is None:
             log.warning("Public mode without Turso: research is lost on every restart.")
+    if public is not None:
+        root = Path(environment.get("BIZLENS_WORKSPACES", Path(args.db).parent / "workspaces"))
+        if snapshots is not None and root.exists() and any(root.glob("*.db")):
+            # Render starts with an empty disk. Old local files could not be matched
+            # to their Turso copies safely, so refuse rather than risk replacing one.
+            sys.exit(f"Cannot start: {root} already holds databases. Public mode with "
+                     "Turso expects an empty folder (use a new BIZLENS_WORKSPACES).")
+        try:
+            app = create_app(args.db, public=public, snapshots=snapshots, https=True,
+                             workspaces_root=root)
+        except turso.TursoError as error:
+            sys.exit(f"Cannot start: the Turso restore failed: {error}")
+        web.run_app(app, host=host, port=port, access_log=None)
+        return
     if snapshots is not None:
         try:
             log.info("%s", snapshots.restore(Path(args.db)))
@@ -912,7 +1035,7 @@ def main() -> None:
                  "See the restore guide in docs/OPERATIONS.md.")
     if interrupted := mark_interrupted(args.db):
         log.warning("%s earlier collection(s) were interrupted", interrupted)
-    app = create_app(args.db, public=public, snapshots=snapshots, https=public is not None)
+    app = create_app(args.db, snapshots=snapshots)
     web.run_app(app, host=host, port=port, access_log=None)
 
 

@@ -21,7 +21,7 @@
       </dl><p class="muted">From that company's own research. Open it to see each statement's evidence and verification state.</p>{% endif %}
     </details>
     <div class="actions">
-      {% for action, label in [('confirm','Confirm'),('reject','Reject')] if owner and not ((action == 'confirm' and c.status == 'user_confirmed') or (action == 'reject' and c.status == 'user_rejected')) %}
+      {% for action, label in [('confirm','Confirm'),('reject','Reject')] if not ((action == 'confirm' and c.status == 'user_confirmed') or (action == 'reject' and c.status == 'user_rejected')) %}
       <form method="post" action="{{ base }}/competitors/status" data-once><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="name" value="{{ c.name }}"><button class="btn btn-small {{ 'btn-line' if action == 'reject' }}" name="action" value="{{ action }}">{{ label }}</button></form>
       {% endfor %}
       {% if c.collected %}
@@ -34,7 +34,7 @@
   </article>
   {% endfor %}
 </section>
-{% if owner %}<section class="card">
+<section class="card">
   <h2>Add a competitor</h2>
   <form class="form-row" method="post" action="{{ base }}/competitors" data-once>
     <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="run" value="{{ report.run.id }}">
@@ -42,7 +42,7 @@
     <label>Website (optional)<input name="url" inputmode="url" maxlength="500" placeholder="https://example.com"></label>
     <button class="btn" type="submit">Add as hypothesis</button>
   </form>
-</section>{% endif %}
+</section>
 <section class="card">
   <h2>Leads from collected pages</h2>
   <p class="muted">Lines with comparison wording. Many name no competitor. A name you add from a line must appear in it. No AI memory or paid search is used.</p>
@@ -51,14 +51,14 @@
   <article class="lead">
     <blockquote>“{{ lead.excerpt }}”</blockquote>
     <a href="{{ lead.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ lead.url }} ↗</a>
-    {% if owner %}<details><summary>This line names a competitor</summary>
+    <details><summary>This line names a competitor</summary>
       <form class="form-row" method="post" action="{{ base }}/competitors" data-once>
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="run" value="{{ report.run.id }}"><input type="hidden" name="lead" value="{{ loop.index }}">
         <label>Name as written in the line<input name="name" required maxlength="120"></label>
         <label>Website (optional)<input name="url" maxlength="500"></label>
         <button class="btn btn-small" type="submit">Add as hypothesis</button>
       </form>
-    </details>{% endif %}
+    </details>
   </article>
   {% endfor %}
 </section>

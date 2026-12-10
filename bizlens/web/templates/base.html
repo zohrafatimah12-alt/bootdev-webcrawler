@@ -21,7 +21,7 @@
     </div>
     <div class="side-body" id="side-nav">
       <nav aria-label="Main">
-        {% for href, label in [('/research','Workspace'),('/compare','Compare'),('/evidence','Evidence library'),('/reports','Reports & history'),('/settings','Settings')] if owner or href != '/settings' %}
+        {% for href, label in [('/research','Workspace'),('/compare','Compare'),('/evidence','Evidence library'),('/reports','Reports & history'),('/guide','How to use'),('/privacy','Privacy'),('/settings','Settings')] if owner or href != '/settings' %}
         <a href="{{ href }}" {% if path == href %}class="active" aria-current="page"{% endif %}>{{ label }}</a>
         {% endfor %}
       </nav>
@@ -44,8 +44,9 @@
     </div>
   </aside>
   <main id="main" class="main" tabindex="-1">
-    {% if public %}<div class="banner public-bar">{% if owner %}Signed in as the owner. <form class="inline-form" method="post" action="/owner/sign-out"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link-button" type="submit">Sign out</button></form>{% else %}Public demo. Collections are limited to {{ public.max_pages }} pages. AI analysis and review decisions are made only by the owner. <a href="/owner">Owner sign-in</a>{% endif %}</div>{% endif %}
+    {% if public %}<div class="banner public-bar">{% if owner %}Signed in as the owner. <form class="inline-form" method="post" action="/owner/sign-out"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link-button" type="submit">Sign out</button></form>{% else %}Public demo. Your research is private to this browser: it is kept with a cookie, so clearing cookies or switching browsers loses access. AI analysis uses a small shared free allowance. <a href="/guide">How to use BizLens</a> · <a href="/privacy">Privacy</a>{% endif %}</div>{% endif %}
     {% if saving_paused %}<p class="banner banner-warn" role="alert">Saving is paused: {{ saving_paused }} You can still read and export.</p>{% endif %}
+    {% if other_job and not job %}<p class="banner">Another visitor's job is running. BizLens runs one job at a time; new collections and analyses can start when it ends.</p>{% endif %}
     {% if active_job and not job %}
     <a class="banner banner-live" href="/jobs/{{ active_job.id }}"><span class="pulse" aria-hidden="true"></span>{{ active_job.title }}. View progress</a>
     {% endif %}
@@ -56,7 +57,7 @@
         <h1>{% block heading %}{% endblock %}</h1>
         <p class="dossier-company">{{ report.company.name or "Company name not verified yet" }}</p>
         <div class="actions">
-          {% if owner %}<a class="btn btn-accent" href="/c/{{ report.company.domain|urlencode }}/analyze?{{ scope }}">Run analysis</a>{% endif %}
+          <a class="btn btn-accent" href="/c/{{ report.company.domain|urlencode }}/analyze?{{ scope }}">Run analysis</a>
           <form method="post" action="/collect" data-once><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="url" value="{{ report.company.website_url }}"><input type="hidden" name="max_pages" value="20"><button class="btn btn-outline" type="submit">Collect new version</button></form>
           <a class="btn btn-outline" href="/export/{{ report.company.domain|urlencode }}.html?{{ scope }}&amp;print=1" target="_blank" rel="noopener">Report / PDF</a>
         </div>

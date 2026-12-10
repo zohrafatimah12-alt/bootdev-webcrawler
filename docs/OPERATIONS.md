@@ -92,23 +92,46 @@ login. **Public mode** (built, not yet deployed) turns it into a public demo.
 
 ### Public mode (`BIZLENS_PUBLIC_HOST` set)
 
+Anyone can use the site without an account. Each browser gets a **private
+workspace**: a random id in a signed, HttpOnly, SameSite=Lax cookie, and its
+own SQLite file under `BIZLENS_WORKSPACES`. The site only opens the file named
+by a valid cookie, so visitors cannot read or change each other's research.
+Pages read an empty template until the visitor changes something; the owner's
+`data/bizlens.db` is never opened in public mode. Clearing cookies loses access
+to a workspace (there is no login to prove ownership).
+
 | Setting (server environment only) | Meaning |
 |---|---|
-| `BIZLENS_PUBLIC_HOST` | The one host name answered, e.g. `bizlens-ai.onrender.com`. Binds 0.0.0.0 on `PORT` |
-| `BIZLENS_OWNER_CODE` | Owner access code, 24+ characters. Signs you in at `/owner` |
-| `BIZLENS_PUBLIC_MAX_PAGES` | Visitor collection size (default 10, at most 20) |
-| `BIZLENS_VISITOR_COLLECTIONS_PER_HOUR` | Per visitor address (default 3) |
-| `BIZLENS_SITE_COLLECTIONS_PER_HOUR` | Whole site (default 10) |
-| `BIZLENS_GEMINI_DAILY_LIMIT` | Gemini requests per 24 hours, counted from the database (default 5) |
+| `BIZLENS_PUBLIC_HOST` | The one host name answered. Binds 0.0.0.0 on `PORT` |
+| `BIZLENS_OWNER_CODE` | Owner code (24+ characters) for `/owner`; only Settings and usage need it |
+| `BIZLENS_SECRET_KEY` | 32+ random characters, different from the owner code. Signs cookies and hashes addresses; changing it detaches every visitor from their workspace |
+| `BIZLENS_WORKSPACES` | Folder for workspace files and `control.db` |
+| `BIZLENS_LIMIT_*` | Optional limits, below |
 
-- Visitors can collect (limited), browse, compare and export.
-- Only the signed-in owner can send to Gemini, record review decisions, manage
-  competitors and open Settings. The session cookie is signed, HttpOnly,
-  Secure and SameSite=Strict, and lasts 12 hours or until the server restarts.
-- Sign-in: 5 wrong codes per address per 15 minutes, 20 per hour in total.
-- Visitor addresses come from the last `X-Forwarded-For` entry (the platform's
-  proxy). `/healthz` answers any host name; nothing else does.
-- HSTS is sent; database error details are hidden.
+Shared limits live in `control.db` (copied to Turso, so restarts do not reset
+them). Addresses are stored only as keyed hashes.
+
+| `BIZLENS_LIMIT_...` | Default | Applies to |
+|---|---|---|
+| `GEMINI_PER_DAY` / `GEMINI_PER_MONTH` | 20 / 300 | whole site, including the owner |
+| `GEMINI_PER_VISITOR_DAY` | 3 | each address and each workspace |
+| `AI_PAUSE_MINUTES` | 60 | AI stops for everyone after Google reports a quota error |
+| `COLLECT_PER_VISITOR_HOUR` / `_DAY` | 3 / 10 | each address |
+| `COLLECT_PER_HOUR` / `_DAY` | 10 / 60 | whole site |
+| `COLLECT_PER_DOMAIN_DAY` | 3 | one target website, whole site |
+| `MAX_PAGES` / `MAX_EXTRA_URLS` | 10 / 2 | per collection |
+| `WORKSPACE_MB` | 8 | one workspace file |
+
+Gemini's real free limits are per Google project and shown only in AI Studio;
+set `GEMINI_PER_DAY` below the requests-per-day shown there. Requests count
+when sent, so failures use the allowance too. A visitor cannot re-send a step
+for a collection that already has a saved result. One job runs at a time for
+the whole site; job pages are private to their workspace. Visitors must confirm
+they are 18+ and not in the EEA, Switzerland or the UK before an AI request
+(Google's free-tier terms); this is a self-declaration, not a check.
+
+Pages for visitors: `/guide` (steps and a clearly labelled fictional sample that
+is never stored) and `/privacy`.
 
 ### Turso snapshots (`TURSO_DATABASE_URL` set)
 
@@ -156,9 +179,8 @@ why visitor collections are small. Secrets are entered in Render's dashboard
 ### Still open before going public
 
 - [ ] Real Turso and Render accounts tested (only a fake Turso has been used)
-- [ ] Gemini terms: owner-only use avoids offering Gemini to visitors, including
-      those in the EEA, Switzerland and the UK; visitors only read results
-- [ ] A short privacy note on the site about collected page text
+- [ ] Gemini terms: the EEA/CH/UK rule rests on visitors' self-declaration
+- [ ] Retention: workspaces are kept until removed by hand; decide a policy
 - [ ] Egress is limited by the app's own address checks only (no network rules)
 - [ ] Fonts load from Google; self-host them if that matters to you
 

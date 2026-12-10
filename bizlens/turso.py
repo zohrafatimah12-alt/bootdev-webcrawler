@@ -50,13 +50,16 @@ STORAGE_BUDGET_BYTES = 500 * 1024 * 1024
 TIMEOUT = (10, 60)
 
 SCHEMA = (
-    "CREATE TABLE IF NOT EXISTS bizlens_snapshots ("
-    " id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, sha256 TEXT NOT NULL,"
-    " size INTEGER NOT NULL, stored INTEGER NOT NULL, chunks INTEGER NOT NULL,"
-    " schema_version INTEGER NOT NULL, complete INTEGER NOT NULL DEFAULT 0)",
-    "CREATE TABLE IF NOT EXISTS bizlens_chunks ("
-    " snapshot_id INTEGER NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL,"
-    " PRIMARY KEY (snapshot_id, n))",
+    # One row per saved copy of a named database file.
+    "CREATE TABLE IF NOT EXISTS bizlens_files ("
+    " id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL,"
+    " sha256 TEXT NOT NULL, size INTEGER NOT NULL, stored INTEGER NOT NULL,"
+    " chunks INTEGER NOT NULL, schema_version INTEGER NOT NULL,"
+    " complete INTEGER NOT NULL DEFAULT 0)",
+    "CREATE INDEX IF NOT EXISTS bizlens_files_name ON bizlens_files (name, id)",
+    "CREATE TABLE IF NOT EXISTS bizlens_file_chunks ("
+    " file_id INTEGER NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL,"
+    " PRIMARY KEY (file_id, n))",
     "CREATE TABLE IF NOT EXISTS bizlens_usage ("
     " month TEXT PRIMARY KEY, rows_written INTEGER NOT NULL)",
 )
@@ -219,26 +222,40 @@ def check_bytes(data: bytes) -> None:
 
 
 class SnapshotStore:
-    """Saves and restores whole-database snapshots. One instance per process."""
+    """Saves and restores whole-database snapshots, one series per file name
+    ("main" for a single database; "control" and "w-..." in public mode)."""
 
     def __init__(self, client: TursoClient):
         self.client = client
-        self.base_id: int | None = None   # snapshot this copy came from
-        self.last_sha: str | None = None
-        self.paused = ""                  # reason saving stopped, if it did
+        self.base_ids: dict[str, int] = {}   # snapshot each local copy came from
+        self.last_sha: dict[str, str] = {}
+        self.paused = ""                      # reason saving stopped, if it did
         self._lock = threading.Lock()
         self._ready = False
+
+    # Kept for single-database use and older callers.
+    @property
+    def base_id(self) -> int | None:
+        return self.base_ids.get("main")
+
+    @base_id.setter
+    def base_id(self, value: int | None) -> None:
+        if value is None:
+            self.base_ids.pop("main", None)
+        else:
+            self.base_ids["main"] = value
 
     def _setup(self) -> None:
         if not self._ready:
             self.client.run([(sql, ()) for sql in SCHEMA])
             self._ready = True
 
-    def latest(self) -> dict | None:
+    def latest(self, name: str = "main") -> dict | None:
         self._setup()
         rows = self.client.run([(
             "SELECT id, created_at, sha256, size, stored, chunks, schema_version "
-            "FROM bizlens_snapshots WHERE complete = 1 ORDER BY id DESC LIMIT 1", ())])[0]
+            "FROM bizlens_files WHERE name = ? AND complete = 1 ORDER BY id DESC LIMIT 1",
+            (name,))])[0]
         if not rows:
             return None
         keys = ("id", "created_at", "sha256", "size", "stored", "chunks", "schema_version")
@@ -246,13 +263,13 @@ class SnapshotStore:
 
     def status(self) -> dict:
         self._setup()
-        count, stored = self.client.run([(
+        count, files, stored = self.client.run([(
             # Unfinished uploads still use storage, so they count too.
-            "SELECT sum(complete), coalesce(sum(stored), 0) FROM bizlens_snapshots",
-            ())])[0][0]
+            "SELECT sum(complete), count(DISTINCT name), coalesce(sum(stored), 0) "
+            "FROM bizlens_files", ())])[0][0]
         written = self.client.run([(
             "SELECT rows_written FROM bizlens_usage WHERE month = ?", (_month(),))])[0]
-        return {"snapshots": count or 0, "stored_bytes": stored,
+        return {"snapshots": count or 0, "files": files or 0, "stored_bytes": stored,
                 "rows_written_this_month": written[0][0] if written else 0,
                 "latest": self.latest(), "paused": self.paused}
 
@@ -260,7 +277,7 @@ class SnapshotStore:
         parts = []
         for n in range(snapshot["chunks"]):
             rows = self.client.run([(
-                "SELECT data FROM bizlens_chunks WHERE snapshot_id = ? AND n = ?",
+                "SELECT data FROM bizlens_file_chunks WHERE file_id = ? AND n = ?",
                 (snapshot["id"], n))])[0]
             if not rows:
                 raise TursoError("A snapshot chunk is missing.")
@@ -274,17 +291,17 @@ class SnapshotStore:
         check_bytes(data)
         return data
 
-    def restore(self, path: Path) -> str:
-        """Fill an absent local file from the newest snapshot."""
+    def restore(self, path: Path, name: str = "main") -> str:
+        """Fill an absent local file from the newest snapshot of `name`."""
         path = Path(path)
         with self._lock:
             if path.exists():
                 self.paused = ("A local database already existed, so nothing was restored "
                                "and saving to Turso is off to avoid replacing newer data.")
                 return self.paused
-            snapshot = self.latest()
+            snapshot = self.latest(name)
             if snapshot is None:
-                self.base_id = 0
+                self.base_ids[name] = 0
                 return "Turso has no snapshot yet; starting with an empty database."
             data = self.download(snapshot)
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -297,7 +314,7 @@ class SnapshotStore:
                 os.link(temporary, path)
             finally:
                 os.unlink(temporary)
-            self.base_id, self.last_sha = snapshot["id"], snapshot["sha256"]
+            self.base_ids[name], self.last_sha[name] = snapshot["id"], snapshot["sha256"]
             return f"Restored snapshot {snapshot['id']} from {snapshot['created_at']}."
 
     def _budget(self, rows_needed: int, stored_needed: int) -> None:
@@ -309,21 +326,21 @@ class SnapshotStore:
             raise TursoLimit("BizLens's Turso storage budget is used up. Nothing was "
                              "charged. Set BIZLENS_SNAPSHOT_KEEP to let old snapshots go.")
 
-    def save(self, path: Path, *, force_new_base: bool = False) -> str:
+    def save(self, path: Path, name: str = "main", *, force_new_base: bool = False) -> str:
         """Upload the local database if it changed. Raises TursoError."""
         with self._lock:
             if self.paused:
                 raise TursoError(self.paused)
-            if self.base_id is None and not force_new_base:
+            if name not in self.base_ids and not force_new_base:
                 raise TursoError("Saving is off because no restore was completed.")
             data, version = serialize(Path(path))
             if len(data) > MAX_SNAPSHOT_BYTES:
                 raise TursoLimit("The database is larger than BizLens will copy to Turso.")
             sha = hashlib.sha256(data).hexdigest()
-            if sha == self.last_sha:
+            if sha == self.last_sha.get(name):
                 return "No change since the last snapshot."
-            latest = self.latest()
-            if not force_new_base and (latest["id"] if latest else 0) != self.base_id:
+            latest = self.latest(name)
+            if not force_new_base and (latest["id"] if latest else 0) != self.base_ids[name]:
                 raise TursoError("Turso has a newer snapshot than this copy. "
                                  "Saving stopped so neither copy is lost.")
             packed = zlib.compress(data, 9)
@@ -331,32 +348,32 @@ class SnapshotStore:
             rows_needed = len(chunks) + 4
             self._budget(rows_needed, len(packed))
             new_id = self.client.run([(
-                "INSERT INTO bizlens_snapshots (created_at, sha256, size, stored, chunks, "
-                "schema_version) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
-                (_now(), sha, len(data), len(packed), len(chunks), version))])[0][0][0]
+                "INSERT INTO bizlens_files (name, created_at, sha256, size, stored, chunks, "
+                "schema_version) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+                (name, _now(), sha, len(data), len(packed), len(chunks), version))])[0][0][0]
             for n, chunk in enumerate(chunks):
                 self.client.run([(
-                    "INSERT INTO bizlens_chunks (snapshot_id, n, data) VALUES (?, ?, ?)",
+                    "INSERT INTO bizlens_file_chunks (file_id, n, data) VALUES (?, ?, ?)",
                     (new_id, n, chunk))])
             self.client.run([
-                ("UPDATE bizlens_snapshots SET complete = 1 WHERE id = ?", (new_id,)),
+                ("UPDATE bizlens_files SET complete = 1 WHERE id = ?", (new_id,)),
                 ("INSERT INTO bizlens_usage (month, rows_written) VALUES (?, ?) "
                  "ON CONFLICT(month) DO UPDATE SET rows_written = rows_written + ?",
                  (_month(), rows_needed, rows_needed))])
-            self.base_id, self.last_sha = new_id, sha
+            self.base_ids[name], self.last_sha[name] = new_id, sha
             if self.client.settings.keep:
-                self._prune(self.client.settings.keep)
+                self._prune(name, self.client.settings.keep)
             return f"Saved snapshot {new_id} ({len(packed):,} bytes compressed)."
 
-    def _prune(self, keep: int) -> None:
-        """Only when the owner set BIZLENS_SNAPSHOT_KEEP: drop the oldest copies."""
+    def _prune(self, name: str, keep: int) -> None:
+        """Only when BIZLENS_SNAPSHOT_KEEP is set: drop this file's oldest copies."""
         old = self.client.run([(
-            "SELECT id FROM bizlens_snapshots WHERE complete = 1 ORDER BY id DESC "
-            "LIMIT -1 OFFSET ?", (keep,))])[0]
+            "SELECT id FROM bizlens_files WHERE name = ? AND complete = 1 ORDER BY id DESC "
+            "LIMIT -1 OFFSET ?", (name, keep))])[0]
         for (snapshot_id,) in old:
             self.client.run([
-                ("DELETE FROM bizlens_chunks WHERE snapshot_id = ?", (snapshot_id,)),
-                ("DELETE FROM bizlens_snapshots WHERE id = ?", (snapshot_id,))])
+                ("DELETE FROM bizlens_file_chunks WHERE file_id = ?", (snapshot_id,)),
+                ("DELETE FROM bizlens_files WHERE id = ?", (snapshot_id,))])
 
 
 def store_from_environment(environment=os.environ) -> SnapshotStore | None:

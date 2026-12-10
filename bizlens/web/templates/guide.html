@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}How to use BizLens{% endblock %}
+{% block content %}
+<header class="dossier dossier-plain"><div class="dossier-main"><p class="crumbs">Workspace / Guide</p><h1>How to use BizLens AI</h1><p class="dossier-company">Research two companies and compare them, step by step.</p></div></header>
+
+<section class="card"><h2>Before you start</h2>
+<ul>
+  <li>{% if public %}No sign-up. Your research is private to this browser: BizLens keeps it with a cookie. If you clear cookies or use another browser, you lose access, so export what you want to keep.{% else %}Everything stays on this computer.{% endif %}</li>
+  <li>BizLens reads only public pages, follows each site's robots.txt, and does not get around blocks. Some sites cannot be read.</li>
+  <li>Statements are written by AI and checked by code against quotes from the pages. A matching quote shows what a page said, not that it is true.</li>
+  {% if public %}<li>AI analysis uses Google Gemini's free tier and a small shared daily allowance. You must be 18 or older and not in the European Economic Area, Switzerland or the United Kingdom to use it.</li>{% endif %}
+</ul></section>
+
+<section class="card"><h2>Steps</h2>
+<ol class="steps">
+  <li><strong>Collect the first company.</strong> On <a href="/research">Workspace</a>, enter its website address (for example https://example.com) and choose Collect website.{% if public %} Up to {{ public.limits.max_pages }} pages are read.{% endif %} This does not use AI.</li>
+  <li><strong>Collect the second company</strong> the same way. Only one job runs at a time on the whole site, so you may need to wait a minute.</li>
+  <li><strong>Run the AI analysis</strong> for each company: open it, choose Run analysis, read the exact text that would be sent, tick the boxes and send one request. It drafts the overview, business model and products.</li>
+  <li><strong>Check the evidence.</strong> Every statement sits beside the page excerpt it came from. Mark statements verified or rejected after reading the excerpt. Nothing is verified automatically.</li>
+  <li><strong>SWOT and insights</strong> become available when at least three statements are usable. Weaknesses, opportunities, threats and risks are always labelled as hypotheses.</li>
+  <li><strong>Compare.</strong> Open <a href="/compare">Compare</a>, choose the two companies, and read them side by side. BizLens never scores or ranks companies.</li>
+  <li><strong>Export</strong> a report as HTML (printable to PDF), JSON or CSV from the company page or Reports.</li>
+</ol></section>
+
+<section class="card" aria-labelledby="sample-title">
+  <p class="banner banner-warn" role="note"><strong>SAMPLE — FICTIONAL.</strong> Everything in this box is invented to show the layout. It is not research about any real company and is never stored or compared.</p>
+  <h2 id="sample-title">Sample walkthrough: Example Company (fictional)</h2>
+  <p class="mono-label">Sample · Company overview · statement</p>
+  <p><strong>Sample statement:</strong> “Example Company sells project-planning software to small teams.”</p>
+  <p class="muted">Label shown: <span class="badge v-unverified">Unverified (sample)</span> — it passed the automatic quote check, but nobody has read the excerpt yet.</p>
+  <blockquote>Sample excerpt: “Example Company builds project-planning software for small teams.”</blockquote>
+  <p class="muted">Sample source slip: page https://example.com/about · collected (sample date) · page type About.</p>
+  <p class="mono-label">Sample · gaps</p>
+  <p class="muted">Pricing: <em>Not found</em> — shown as an empty slip, never as zero.</p>
+  <p class="mono-label">Sample · SWOT</p>
+  <p class="muted">Weakness (hypothesis, sample): “Example Company may depend on a single product.” Hypotheses are possibilities to investigate, not findings.</p>
+</section>
+{% endblock %}

@@ -68,3 +68,12 @@ Your own rules (CLAUDE.md, docs/OPERATIONS.md) say the app must not be deployed 
 - If option A: create a Turso account and check its overage setting.
 - Enter `GEMINI_API_KEY`, the owner access code and `GEMINI_FREE_TIER_CONFIRMED=yes` in Render's dashboard. Never paste them into chat.
 - Decide whether to keep the repository name `bootdev-webcrawler` or rename it.
+
+## Revision 2026-12-10: genuinely public use
+
+The user asked for anyone to use every feature without an account, with their
+own research kept private and not uploaded. Built and tested locally:
+private workspace per browser, public AI analysis under shared limits, a guide
+with a labelled fictional sample, and a privacy notice. Turso starts empty; the
+owner's `data/bizlens.db` stays local and is never opened in public mode. See
+docs/OPERATIONS.md, "Public mode". Not pushed or deployed.

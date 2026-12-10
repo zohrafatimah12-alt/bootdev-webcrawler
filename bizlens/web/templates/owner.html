@@ -5,7 +5,7 @@
 <section class="card">
 {% if signed_in %}<p>You are signed in as the owner on this device.</p>
 {% else %}
-<p>Only the owner of this demo can send requests to Gemini, record review decisions and manage competitors. Visitors can collect websites within the limits, browse, compare and export.</p>
+<p>Sign-in is only for the site owner, to see settings and shared usage. Visitors do not need it: everyone can research companies in their own private workspace.</p>
 <form class="form-row" method="post" action="/owner">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label>Owner access code<input name="code" type="password" required autocomplete="current-password" maxlength="500"></label>

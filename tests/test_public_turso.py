@@ -9,16 +9,25 @@ from pathlib import Path
 from unittest import mock
 
 from bizlens import db, turso
-from bizlens.web import public as public_module
-from bizlens.web.app import JOBS_KEY, PERSIST_KEY
-from bizlens.web.public import OWNER_COOKIE, PublicConfig, RateLimiter, client_ip
-from bizlens.web.security import CSRF_KEY
-from tests.test_analysis import database
-from tests.test_dashboard import WebCase
+import asyncio
+import re
+import shutil
+from datetime import datetime, timedelta, timezone
+
+from bizlens.analysis.provider import QuotaExceededError
+from bizlens.safety import SafetyPolicy
+from bizlens.web.app import PERSIST_KEY
+from bizlens.web.public import OWNER_COOKIE, PublicConfig, RateLimiter
+from bizlens.web.quota import Limits, Quota
+from bizlens.web.workspaces import Workspaces
+from tests.test_analysis import HOME, FakeProvider, database
+from tests.test_collector import LocalResolver, Site, html
+from tests.test_dashboard import SECRET as GEMINI_KEY, WebCase
 
 HOST = "bizlens-demo.onrender.com"
 CODE = "correct horse battery staple 42"
 TOKEN = "secret-token-value"
+SECRET = "server-secret-for-tests-0123456789-abcdef"
 
 
 class FakeReply:
@@ -190,7 +199,7 @@ class TestSnapshots(unittest.TestCase):
 
     def test_damaged_snapshot_is_refused(self):
         self.upload_local()
-        self.fake.database.execute("UPDATE bizlens_chunks SET data = ?", (b"garbage",))
+        self.fake.database.execute("UPDATE bizlens_file_chunks SET data = ?", (b"garbage",))
         target = self.folder / "damaged.db"
         with self.assertRaises(turso.TursoError):
             make_store(self.fake).restore(target)
@@ -211,7 +220,7 @@ class TestSnapshots(unittest.TestCase):
             with self.assertRaisesRegex(turso.TursoLimit, "budget"):
                 make_store(self.fake).save(self.local, force_new_base=True)
         self.assertEqual(self.fake.database.execute(
-            "SELECT count(*) FROM bizlens_snapshots").fetchone()[0], 0)
+            "SELECT count(*) FROM bizlens_files").fetchone()[0], 0)
 
     def test_snapshots_are_kept_unless_the_owner_sets_a_limit(self):
         for keep, expected in ((0, 3), (2, 2)):
@@ -226,67 +235,151 @@ class TestSnapshots(unittest.TestCase):
                     connection.close()
                     store.save(self.local)
                 self.assertEqual(fake.database.execute(
-                    "SELECT count(*) FROM bizlens_snapshots").fetchone()[0], expected)
+                    "SELECT count(*) FROM bizlens_files").fetchone()[0], expected)
+
+
+def public_config(**limits):
+    return PublicConfig(HOST, CODE, SECRET.encode(), Limits(**limits))
 
 
 class TestPublicHelpers(unittest.TestCase):
 
-    def test_config_needs_host_and_long_code(self):
+    def test_config_needs_host_code_and_secret(self):
+        base = {"BIZLENS_PUBLIC_HOST": HOST, "BIZLENS_OWNER_CODE": CODE,
+                "BIZLENS_SECRET_KEY": SECRET}
         self.assertIsNone(PublicConfig.from_environment({}))
-        with self.assertRaises(ValueError):
-            PublicConfig.from_environment({"BIZLENS_PUBLIC_HOST": HOST,
-                                           "BIZLENS_OWNER_CODE": "short"})
-        with self.assertRaises(ValueError):
-            PublicConfig.from_environment({"BIZLENS_PUBLIC_HOST": "http://x/",
-                                           "BIZLENS_OWNER_CODE": CODE})
+        for change in ({"BIZLENS_OWNER_CODE": "short"}, {"BIZLENS_PUBLIC_HOST": "http://x/"},
+                       {"BIZLENS_SECRET_KEY": "short"}, {"BIZLENS_SECRET_KEY": CODE + "x" * 9,
+                                                          "BIZLENS_OWNER_CODE": CODE + "x" * 9}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                PublicConfig.from_environment({**base, **change})
         config = PublicConfig.from_environment({
-            "BIZLENS_PUBLIC_HOST": HOST, "BIZLENS_OWNER_CODE": CODE,
-            "BIZLENS_PUBLIC_MAX_PAGES": "500", "BIZLENS_GEMINI_DAILY_LIMIT": "x"})
-        self.assertEqual((config.max_pages, config.gemini_per_day), (20, 5))
+            **base, "BIZLENS_LIMIT_MAX_PAGES": "500", "BIZLENS_LIMIT_GEMINI_PER_DAY": "x"})
+        self.assertEqual((config.limits.max_pages, config.limits.gemini_per_day), (100, 20))
 
-    def test_owner_session_is_signed_and_expires(self):
-        config = PublicConfig(HOST, CODE)
+    def test_owner_session_is_signed_expires_and_survives_restarts(self):
+        config = public_config()
         value = config.session_value()
         self.assertTrue(config.session_valid(value))
+        self.assertTrue(public_config().session_valid(value))          # same secret
         self.assertFalse(config.session_valid(value[:-1] + "0"))
         self.assertFalse(config.session_valid(value, now=time.time() + 13 * 3600))
-        self.assertFalse(PublicConfig(HOST, CODE).session_valid(value))  # other server
-        self.assertFalse(config.session_valid("9999999999.x"))
+        other = PublicConfig(HOST, CODE + "!", SECRET.encode(), Limits())
+        self.assertFalse(other.session_valid(value))                   # code changed
+
+    def test_workspace_cookies_cannot_be_forged(self):
+        with tempfile.TemporaryDirectory() as folder:
+            spaces = Workspaces(folder, SECRET.encode())
+            workspace = spaces.new_id()
+            signed = spaces.sign(workspace)
+            self.assertEqual(spaces.verify(signed), workspace)
+            for bad in (None, "", workspace, f"{workspace}.00", "../x.y",
+                        Workspaces(folder, b"other" * 8).sign(workspace)):
+                self.assertIsNone(spaces.verify(bad))
+            with self.assertRaises(ValueError):
+                spaces.path("../../etc/passwd")
+            self.assertNotEqual(spaces.visitor_hash("1.2.3.4"), "1.2.3.4")
 
     def test_rate_limiter(self):
         limiter = RateLimiter()
         self.assertEqual([limiter.allow("a", 2, 60, now=t) for t in (0, 1, 2, 61, 62)],
                          [True, True, False, True, True])
 
-    def test_gemini_count_skips_offline_rechecks(self):
-        connection = sqlite3.connect(":memory:")
-        connection.execute("CREATE TABLE analyses (engine TEXT, created_at TEXT)")
-        now = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime())
-        connection.executemany("INSERT INTO analyses VALUES (?, ?)", [
-            ("gemini:m", now), ("python-recheck", now), ("gemini:m", "2020-01-01T00:00:00")])
-        self.assertEqual(public_module.gemini_requests_last_day(connection), 1)
+
+class TestQuota(unittest.TestCase):
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "control.db"
+        self.now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+
+    def quota(self, **limits):
+        return Quota(self.path, Limits(**limits))
+
+    def test_visitor_and_site_ai_limits(self):
+        quota = self.quota(gemini_per_visitor_day=2, gemini_per_day=3, gemini_per_month=4)
+        for _ in range(2):
+            self.assertEqual(quota.ai_refusal("w1", "v1", now=self.now), "")
+            quota.record("gemini", "w1", "v1", now=self.now)
+        self.assertIn("2 AI requests a day", quota.ai_refusal("w1", "v1", now=self.now))
+        self.assertIn("2 AI requests a day", quota.ai_refusal("w1", "v9", now=self.now))
+        self.assertEqual(quota.ai_refusal("w2", "v2", now=self.now), "")
+        quota.record("gemini", "w2", "v2", now=self.now)
+        self.assertIn("Today's shared", quota.ai_refusal("w3", "v3", now=self.now))
+        self.assertIn("Today's shared", quota.ai_refusal("w3", "v3", owner=True, now=self.now))
+        later = self.now + timedelta(days=2)
+        quota.record("gemini", "w4", "v4", now=later)
+        self.assertIn("month", quota.ai_refusal("w5", "v5", now=later))
+        self.assertEqual(quota.ai_refusal("w5", "v5", now=datetime(2027, 1, 2, tzinfo=timezone.utc)), "")
+
+    def test_google_quota_error_pauses_everyone(self):
+        quota = self.quota(ai_pause_minutes=60)
+        quota.pause_ai("Google said so.", now=self.now)
+        self.assertIn("paused", quota.ai_refusal("w", "v", owner=True, now=self.now))
+        self.assertEqual(quota.ai_refusal("w", "v", now=self.now + timedelta(minutes=61)), "")
+
+    def test_collection_limits_protect_sites_and_the_server(self):
+        quota = self.quota(collect_per_visitor_hour=2, collect_per_domain_day=3,
+                           collect_per_hour=5)
+        for n in range(2):
+            quota.record("collect", "w1", "v1", "a.test", now=self.now)
+        self.assertIn("an hour", quota.collect_refusal("w1", "v1", "b.test", now=self.now))
+        self.assertEqual(quota.collect_refusal("w1", "v1", "b.test", owner=True, now=self.now), "")
+        quota.record("collect", "w2", "v2", "a.test", now=self.now)
+        self.assertIn("a.test has been collected", quota.collect_refusal("w3", "v3", "a.test",
+                                                                         now=self.now))
+        self.assertEqual(quota.collect_refusal("w3", "v3", "c.test", now=self.now), "")
+
+    def test_counts_survive_a_new_process(self):
+        self.quota().record("gemini", "w", "v", now=self.now)
+        self.assertEqual(self.quota().usage(now=self.now)["gemini_day"], 1)
 
 
 class PublicCase(WebCase):
+    """A public site with a fake Turso, a refusing-free fake Gemini and local sites."""
+
+    limits = {}
 
     async def asyncSetUp(self):
         self.fake = FakeTurso()
         self.store = make_store(self.fake)
-        self.store.base_id = 0                 # as after restoring an empty Turso
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name) / "workspaces"
+        self.site = Site()
+        await self.site.server.start_server()
+        self.addAsyncCleanup(self.site.server.close)
+        for name in ("a.test", "b.test"):
+            self.site.routes[f"{name}/"] = html(
+                "Home", "".join(f"<p>{line}</p>" for line in HOME.splitlines()),
+                links=["/about"])
+            self.site.routes[f"{name}/about"] = html("About", "<p>Acme Parcel story.</p>")
         await super().asyncSetUp()
+        self.cookies: dict[str, dict] = {}
+        self.current = "first"
 
     async def start(self, **options):
-        options.setdefault("public", PublicConfig(HOST, CODE))
+        port = self.site.server.port
+        options.setdefault("public", public_config(**self.limits))
         options.setdefault("snapshots", self.store)
+        options.setdefault("workspaces_root", self.root)
+        options.setdefault("collector_options", {
+            "delay": 0, "resolver": LocalResolver(),
+            "policy": SafetyPolicy(test_exceptions=frozenset({("127.0.0.1", port)}))})
         await super().start(**options)
         self.app[PERSIST_KEY].delay = 0
-        self.started = []
 
-        def fake_collect(url, max_pages, extras):
-            self.started.append((url, max_pages, extras))
-            job = type("Job", (), {"id": len(self.started)})()
-            return job
-        self.app[JOBS_KEY].collect = fake_collect
+    def url(self, name):
+        return f"http://{name}:{self.site.server.port}/"
+
+    def visitor(self, name):
+        """Switch to another browser (its own cookies)."""
+        jar = self.client.session.cookie_jar
+        self.cookies[self.current] = {c.key: c.value for c in jar}
+        jar.clear()
+        jar.update_cookies(self.cookies.get(name, {}))
+        self.current = name
 
     async def get(self, path, status=200, **headers):
         response = await self.client.get(path, headers={"Host": HOST, **headers},
@@ -298,129 +391,212 @@ class PublicCase(WebCase):
         headers = {"Host": HOST, **options.pop("headers", {})}
         return await super().post(path, data, headers=headers, **options)
 
+    async def finish_job(self, response):
+        self.assertEqual(response.status, 303, await response.text())
+        job_url = response.headers["Location"]
+        for _ in range(300):
+            reply = await self.client.get(f"{job_url}/status", headers={"Host": HOST})
+            state = await reply.json()
+            if state["status"] != "running":
+                return state
+            await asyncio.sleep(0.02)
+        self.fail("job did not finish")
+
+    async def collect(self, name):
+        return await self.finish_job(await self.post("/collect", {"url": self.url(name)}))
+
+    async def analyze(self, domain):
+        html_text = await self.get(f"/c/{domain}/analyze")
+        form = dict(re.findall(r'name="(payload|nonce|run|step)" value="([^"]*)"', html_text))
+        return await self.post(f"/c/{domain}/analyze",
+                               {**form, "consent": "send-one-request", "eligible": "yes"})
+
     async def sign_in(self):
         response = await self.post("/owner", {"code": CODE})
         self.assertEqual(response.status, 303)
-        self.assertIn(OWNER_COOKIE, response.cookies)
         cookie = response.cookies[OWNER_COOKIE]
         self.assertTrue(cookie["httponly"])
         self.assertEqual(cookie["samesite"], "Strict")
         self.client.session.cookie_jar.update_cookies({OWNER_COOKIE: cookie.value})
 
 
-class TestPublicMode(PublicCase):
+class TestPublicVisitorJourney(PublicCase):
+
+    async def test_two_companies_analyzed_compared_and_exported_without_sign_in(self):
+        html_text = await self.get("/research")
+        self.assertIn("Public demo", html_text)
+        self.assertNotIn("Owner sign-in", html_text)
+        self.assertNotIn('href="/settings"', html_text)
+        for name in ("a.test", "b.test"):
+            state = await self.collect(name)
+            self.assertEqual(state["status"], "done", state)
+        for name in ("a.test", "b.test"):
+            state = await self.finish_job(await self.analyze(name))
+            self.assertEqual(state["status"], "done", state)
+        self.assertEqual(self.built, 2)
+        html_text = await self.get("/c/a.test/evidence")
+        self.assertIn('action="/review"', html_text)
+        claim_id = re.search(r'name="claim" value="(\d+)"', html_text).group(1)
+        response = await self.post("/review", {"claim": claim_id, "decision": "approve",
+                                               "back": "/c/a.test/evidence"})
+        self.assertEqual(response.status, 303)
+        html_text = await self.get("/compare?a=a.test&b=b.test")
+        self.assertNotIn("must be collected first", html_text)
+        for kind in ("json", "csv.zip", "html"):
+            response = await self.client.get(f"/export/a.test.{kind}", headers={"Host": HOST})
+            self.assertEqual(response.status, 200, kind)
+            self.assertGreater(len(await response.read()), 100)
+        # Saved copies reach Turso: one workspace plus the shared limits.
+        await self.app[PERSIST_KEY].flush()
+        names = {row[0] for row in self.fake.database.execute(
+            "SELECT DISTINCT name FROM bizlens_files WHERE complete = 1")}
+        self.assertEqual(len([n for n in names if n.startswith("w-")]), 1)
+        self.assertIn("control", names)
+        self.assertNotIn("main", names)
+        self.assertFalse(Path(self.path).with_name("never-used").exists())
+
+    async def test_visitors_cannot_see_or_change_each_others_research(self):
+        await self.collect("a.test")
+        self.assertIn("a.test", await self.get("/research"))
+        job_url = "/jobs/1"
+        self.visitor("second")
+        html_text = await self.get("/research")
+        self.assertNotIn("a.test", html_text)
+        await self.get("/c/a.test/overview", 404)
+        await self.get("/export/a.test.json", 404)
+        await self.get(job_url, 404)
+        response = await self.post("/c/a.test/competitors", {"name": "Rival"})
+        self.assertEqual(response.status, 404)
+        self.visitor("first")
+        self.assertIn("a.test", await self.get("/research"))
+
+    async def test_a_forged_or_missing_cookie_gets_an_empty_workspace(self):
+        await self.collect("a.test")
+        self.client.session.cookie_jar.clear()
+        self.client.session.cookie_jar.update_cookies(
+            {"bizlens_workspace": "AAAAAAAAAAAAAAAAAAAAAA.forged"})
+        self.assertNotIn("a.test", await self.get("/research"))
+
+    async def test_the_owner_database_is_never_opened(self):
+        before = Path(self.path).read_bytes()
+        await self.collect("a.test")
+        self.assertEqual(Path(self.path).read_bytes(), before)
+        self.assertNotIn("acme.test", await self.get("/research"))
+
+    async def test_research_survives_a_restart_with_an_empty_disk(self):
+        await self.collect("a.test")
+        await self.app[PERSIST_KEY].flush()
+        cookies = {c.key: c.value for c in self.client.session.cookie_jar}
+        shutil.rmtree(self.root)                       # Render wipes the disk
+        self.store = make_store(self.fake)             # a new process
+        await self.start()
+        self.client.session.cookie_jar.update_cookies(cookies)   # same browser
+        self.assertIn("a.test", await self.get("/research"))
 
     async def test_only_the_public_host_is_answered(self):
         await self.get("/research")
-        response = await self.client.get("/research")          # 127.0.0.1
-        self.assertEqual(response.status, 403)
+        self.assertEqual((await self.client.get("/research")).status, 403)
         response = await self.client.get("/healthz", headers={"Host": "10.0.0.5:10000"})
         self.assertEqual(response.status, 200)
 
-    async def test_visitors_see_the_demo_banner_but_no_owner_controls(self):
-        html = await self.get(f"/c/acme.test/overview?run={self.run_id}")
-        self.assertIn("Public demo", html)
-        self.assertNotIn("Run analysis", html)
-        self.assertNotIn('href="/settings"', html)
-        self.analyze()
-        html = await self.get(f"/c/acme.test/evidence?run={self.run_id}")
-        self.assertNotIn('action="/review"', html)
+    async def test_guide_sample_and_privacy_pages(self):
+        guide = await self.get("/guide")
+        self.assertIn("SAMPLE — FICTIONAL", guide)
+        self.assertIn("never stored or compared", guide)
+        privacy = await self.get("/privacy")
+        for words in ("workspace cookie", "keyed hash", "Google Gemini", "Turso", "18 or older"):
+            self.assertIn(words, privacy)
+        self.assertNotIn("Example Company", await self.get("/research"))
+
+    async def test_settings_are_owner_only(self):
         await self.get("/settings", 403)
-
-    async def test_visitors_cannot_send_to_gemini_or_record_decisions(self):
-        self.analyze()
-        claim_id = self.db().execute("SELECT id FROM claims LIMIT 1").fetchone()[0]
-        for path, data in (
-                ("/review", {"claim": claim_id, "decision": "approve", "back": "/evidence"}),
-                ("/c/acme.test/analyze", {"step": "profile", "consent": "send-one-request"}),
-                ("/c/acme.test/competitors", {"name": "Rival"}),
-                ("/c/acme.test/competitors/status", {"name": "Rival", "action": "confirm"})):
-            with self.subTest(path=path):
-                response = await self.post(path, data)
-                self.assertEqual(response.status, 403)
-        self.assertEqual(self.built, 0)
-        self.assertEqual(self.db().execute("SELECT count(*) FROM review_events").fetchone()[0], 0)
-
-    async def test_owner_sign_in(self):
-        response = await self.post("/owner", {"code": "wrong code"})
-        self.assertEqual(response.status, 403)
+        self.assertEqual((await self.post("/owner", {"code": "wrong"})).status, 403)
         await self.sign_in()
-        html = await self.get("/settings")
-        self.assertIn("Turso snapshots on", html)
-        self.assertNotIn(CODE, html)
-        html = await self.get(f"/c/acme.test/overview?run={self.run_id}")
-        self.assertIn("Run analysis", html)
+        html_text = await self.get("/settings")
+        self.assertIn("Shared AI requests", html_text)
+        self.assertNotIn(CODE, html_text)
+        self.assertNotIn(SECRET, html_text)
 
     async def test_sign_in_attempts_are_limited(self):
         statuses = [(await self.post("/owner", {"code": "nope"})).status for _ in range(6)]
         self.assertEqual(statuses, [403] * 5 + [429])
-        self.assertEqual((await self.post("/owner", {"code": CODE})).status, 429)
 
-    async def test_visitor_collections_are_capped(self):
-        statuses = []
-        for _ in range(4):
-            response = await self.post("/collect", {
-                "url": "https://example.com", "max_pages": "50",
-                "extra": "https://example.com/a\nhttps://example.com/b"})
-            statuses.append(response.status)
-        self.assertEqual(statuses, [303, 303, 303, 429])
-        self.assertEqual(self.started[0][1], 10)
-        response = await self.post("/collect", {
-            "url": "https://example.org", "extra": "\n".join(
-                f"https://example.org/{n}" for n in range(3))})
+    async def test_ai_needs_the_eligibility_confirmation(self):
+        await self.collect("a.test")
+        html_text = await self.get("/c/a.test/analyze")
+        self.assertIn("not in the European Economic Area", html_text)
+        form = dict(re.findall(r'name="(payload|nonce|run|step)" value="([^"]*)"', html_text))
+        response = await self.post("/c/a.test/analyze", {**form, "consent": "send-one-request"})
         self.assertEqual(response.status, 400)
-
-    async def test_owner_collections_keep_the_normal_limits(self):
-        await self.sign_in()
-        await self.post("/collect", {"url": "https://example.com", "max_pages": "50"})
-        self.assertEqual(self.started[0][1], 50)
-
-    async def test_daily_gemini_cap_counts_saved_requests(self):
-        await self.start(public=PublicConfig(HOST, CODE, gemini_per_day=1))
-        await self.sign_in()
-        self.analyze()                               # one request in the last day
-        html = await self.get(f"/c/acme.test/analyze?run={self.run_id}")
-        form = {name: value for name, value in __import__("re").findall(
-            r'name="(payload|nonce|run|step)" value="([^"]*)"', html)}
-        response = await self.post("/c/acme.test/analyze",
-                                   {**form, "consent": "send-one-request"})
-        self.assertEqual(response.status, 429, await response.text())
         self.assertEqual(self.built, 0)
 
-    async def test_changes_are_copied_to_turso_and_refused_when_paused(self):
-        await self.post("/collect", {"url": "https://example.com"})
-        await self.app[PERSIST_KEY].flush()
-        self.assertEqual(self.fake.database.execute(
-            "SELECT count(*) FROM bizlens_snapshots WHERE complete = 1").fetchone()[0], 1)
+    async def test_same_collection_is_not_analyzed_twice_by_visitors(self):
+        await self.collect("a.test")
+        await self.finish_job(await self.analyze("a.test"))
+        response = await self.analyze("a.test")
+        self.assertEqual(response.status, 409)
+        self.assertEqual(self.built, 1)
+
+    async def test_paused_saving_refuses_changes_but_keeps_reading(self):
+        await self.collect("a.test")
         self.store.paused = "A plan limit was reached."
-        html = await self.get("/research")
-        self.assertIn("Saving is paused", html)
-        response = await self.post("/collect", {"url": "https://example.com"})
+        self.assertIn("Saving is paused", await self.get("/research"))
+        response = await self.post("/collect", {"url": self.url("b.test")})
         self.assertEqual(response.status, 503)
+        await self.get("/export/a.test.json")
 
-    async def test_forwarded_address_uses_the_proxy_entry(self):
-        request = type("R", (), {"headers": {"X-Forwarded-For": "1.1.1.1, 203.0.113.9"},
-                                 "remote": "10.0.0.1"})()
-        self.assertEqual(client_ip(request), "203.0.113.9")
+    async def test_secrets_never_reach_the_browser(self):
+        await self.collect("a.test")
+        for path in ("/research", "/c/a.test/analyze", "/guide", "/privacy", "/owner"):
+            text = await self.get(path)
+            for secret in (SECRET, CODE, TOKEN, GEMINI_KEY):
+                self.assertNotIn(secret, text, path)
 
 
-class TestRestartPersistence(unittest.IsolatedAsyncioTestCase):
-    """Saves through the web app, 'restarts' with an empty disk, reads it back."""
+class TestPublicLimits(PublicCase):
+    limits = {"gemini_per_visitor_day": 1, "collect_per_visitor_hour": 2, "max_pages": 1}
 
-    async def test_research_survives_a_restart(self):
+    async def test_visitor_limits(self):
+        state = await self.collect("a.test")
+        self.assertEqual(state["pages"], 1)
+        await self.collect("b.test")
+        response = await self.post("/collect", {"url": self.url("a.test")})
+        self.assertEqual(response.status, 429)
+        self.assertIn("2 websites an hour", await response.text())
+        await self.finish_job(await self.analyze("a.test"))
+        response = await self.analyze("b.test")
+        self.assertEqual(response.status, 429)
+        self.assertEqual(self.built, 1)
+
+    async def test_google_quota_error_pauses_ai_for_everyone(self):
+        await self.collect("a.test")
+        self.provider = FakeProvider(QuotaExceededError("Gemini free-tier limit reached."))
+        state = await self.finish_job(await self.analyze("a.test"))
+        self.assertEqual(state["status"], "failed")
+        self.visitor("second")
+        await self.collect("b.test")
+        response = await self.analyze("b.test")
+        self.assertEqual(response.status, 429)
+        self.assertIn("paused", await response.text())
+
+
+class TestEmptyTursoStart(unittest.TestCase):
+    """The public site starts from an empty Turso database."""
+
+    def test_first_start_initialises_nothing_but_empty_tables(self):
         fake = FakeTurso()
-        with tempfile.TemporaryDirectory() as first_disk, \
-                tempfile.TemporaryDirectory() as second_disk:
-            first = Path(first_disk) / "bizlens.db"
-            store = make_store(fake)
-            store.restore(first)                     # empty Turso
-            connection, _ = database(str(first))
-            connection.close()
-            store.save(first)
-            second = Path(second_disk) / "bizlens.db"
-            make_store(fake).restore(second)
-            self.assertEqual(counts(second), counts(first))
-            self.assertGreater(counts(second)["pages"], 0)
+        store = make_store(fake)
+        status = store.status()                       # what turso-status runs
+        self.assertEqual((status["snapshots"], status["files"], status["latest"]), (0, 0, None))
+        with tempfile.TemporaryDirectory() as folder:
+            control = Path(folder) / "control.db"
+            self.assertIn("no snapshot", store.restore(control, "control"))
+            self.assertFalse(control.exists())
+        tables = {row[0] for row in fake.database.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        self.assertEqual(tables, {"bizlens_files", "bizlens_file_chunks", "bizlens_usage"})
+        self.assertEqual(fake.database.execute(
+            "SELECT count(*) FROM bizlens_files").fetchone()[0], 0)
 
 
 if __name__ == "__main__":

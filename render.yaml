@@ -20,6 +20,12 @@ services:
         sync: false
       - key: BIZLENS_OWNER_CODE         # at least 24 characters, only you know it
         sync: false
+      - key: BIZLENS_SECRET_KEY         # 32+ random characters; keeps visitor cookies valid
+        sync: false
+      - key: BIZLENS_WORKSPACES
+        value: data/workspaces
+      - key: BIZLENS_SNAPSHOT_KEEP      # older copies of each workspace are deleted from Turso
+        value: "3"
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_FREE_TIER_CONFIRMED # yes only if billing is off for the key's project

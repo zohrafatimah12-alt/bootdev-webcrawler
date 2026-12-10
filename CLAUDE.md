@@ -69,7 +69,8 @@ bizlens/
   web/app.py                        routes (aiohttp + Jinja2)
   web/security.py                   host check, CSRF, headers
   web/jobs.py                       one background job at a time
-  web/public.py, web/persist.py     public mode rules; saving copies to Turso
+  web/public.py, web/persist.py     public mode settings; saving copies to Turso
+  web/workspaces.py, web/quota.py   visitor workspaces; shared limits
   web/templates/                    dashboard pages and export
   web/static/css/tokens.css         shared design tokens
   web/static/css/styles.css         landing page
@@ -210,8 +211,10 @@ analysis -> Pandas datasets -> web pages, Plotly charts and exports.
 ## Web rules (do not weaken)
 
 - Local by default: loopback hosts, no login. Public hosting only through public
-  mode (`web/public.py`): one allowed host, owner sign-in for Gemini, reviews,
-  competitors and settings; visitor and daily Gemini limits. Never loosen it.
+  mode (`web/public.py`): one allowed host; a private workspace file per signed
+  cookie (`web/workspaces.py`) and never the owner's database; shared limits in
+  `control.db` (`web/quota.py`); Settings only for the signed-in owner; AI needs
+  the 18+/not-EEA-CH-UK confirmation. Never loosen these.
 - Turso (`bizlens/turso.py`): snapshots of the SQLite file only. Never overwrite
   a local file, never save over a newer snapshot, stop at the budgets or a
   BLOCKED reply, never enable overages, never delete snapshots unless

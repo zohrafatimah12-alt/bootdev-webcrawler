@@ -1,4 +1,8 @@
-"""Copies the database to Turso shortly after each change (see bizlens.turso)."""
+"""Copies changed database files to Turso shortly after each change.
+
+Each file has a name in Turso: "main" (single database), "control" (shared
+limits) or "w-..." (a visitor's workspace). See bizlens.turso.
+"""
 
 from __future__ import annotations
 
@@ -15,14 +19,15 @@ MAX_FAILURES = 3
 
 
 class Persister:
-    def __init__(self, store: SnapshotStore | None, db_path: str | Path,
+    def __init__(self, store: SnapshotStore | None, db_path: str | Path | None = None,
                  delay: float = DELAY_SECONDS, retry: float = RETRY_SECONDS):
-        self.store, self.db_path = store, Path(db_path)
+        self.store = store
+        self.default = Path(db_path) if db_path else None   # single-database mode
         self.delay, self.retry = delay, retry
         self.failures = 0
         self.last_message = ""
         self._task: asyncio.Task | None = None
-        self._dirty = False
+        self._dirty: dict[str, Path] = {}
 
     @property
     def enabled(self) -> bool:
@@ -33,28 +38,33 @@ class Persister:
         """Why changes are refused (empty when saving works or is not used)."""
         return self.store.paused if self.store else ""
 
-    def schedule(self) -> None:
+    def schedule(self, name: str = "main", path: str | Path | None = None) -> None:
         if not self.store or self.paused:
             return
-        self._dirty = True
+        path = Path(path) if path else self.default
+        if path is None:
+            return
+        self._dirty[name] = path
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._run(self.delay))
 
     async def _run(self, wait: float) -> None:
         await asyncio.sleep(wait)
         while self._dirty and not self.paused:
-            self._dirty = False
-            if not await self._save():
+            name, path = next(iter(self._dirty.items()))
+            del self._dirty[name]
+            if not await self._save(name, path):
                 if self.paused:
                     return
-                self._dirty = True
+                self._dirty.setdefault(name, path)
                 await asyncio.sleep(self.retry)
 
-    async def _save(self) -> bool:
+    async def _save(self, name: str, path: Path) -> bool:
         try:
-            self.last_message = await asyncio.to_thread(self.store.save, self.db_path)
+            self.last_message = await asyncio.to_thread(self.store.save, path, name)
             self.failures = 0
-            log.info("%s", self.last_message)
+            log.info("%s: %s", "workspace" if name.startswith("w-") else name,
+                     self.last_message)
             return True
         except TursoLimit as error:
             self.store.paused = str(error)
@@ -74,13 +84,14 @@ class Persister:
         return False
 
     async def flush(self) -> None:
-        """Save now (used at shutdown; Render stops idle free services)."""
+        """Save everything now (used at shutdown; Render stops idle free services)."""
         if self._task and not self._task.done():
             self._task.cancel()
             try:
                 await self._task
             except asyncio.CancelledError:
                 pass
-        if self.store and not self.paused and (self._dirty or self._task):
-            self._dirty = False
-            await self._save()
+        while self.store and not self.paused and self._dirty:
+            name, path = next(iter(self._dirty.items()))
+            del self._dirty[name]
+            await self._save(name, path)

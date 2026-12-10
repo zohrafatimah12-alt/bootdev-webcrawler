@@ -19,6 +19,9 @@
 <p class="muted">On the free tier, Google may use submitted content to improve its products, and people may review it.</p></section>
 <section class="card"><h2>Data and access</h2><dl class="facts"><dt>Database</dt><dd><code>{{ db_path }}</code></dd>
   <dt>Durable copies</dt><dd>{% if storage.kind == 'turso' %}{% if storage.paused %}<span class="badge v-needs_review">Paused</span> {{ storage.paused }}{% else %}<span class="badge v-verified">Turso snapshots on</span> {{ storage.last }}{% endif %}{% else %}None: this file is the only copy. Back it up with <code>uv run -m bizlens.dbtool backup</code>.{% endif %}</dd>
-  <dt>Gemini requests in the last 24 hours</dt><dd>{{ gemini_today }}{% if public %} of {{ public.gemini_per_day }} allowed{% endif %}</dd>
-  <dt>Access</dt><dd>{% if public %}Public demo at {{ public.host }}. Only you, signed in, can send to Gemini or record decisions.{% else %}This computer only. There is no login.{% endif %}</dd></dl></section>
+  {% if usage %}<dt>Shared AI requests</dt><dd>{{ usage.gemini_day }} in the last 24 hours (limit {{ usage.limits.gemini_per_day }}); {{ usage.gemini_month }} this month (limit {{ usage.limits.gemini_per_month }})</dd>
+  <dt>Collections</dt><dd>{{ usage.collect_day }} in the last 24 hours (limit {{ usage.limits.collect_per_day }})</dd>
+  <dt>Visitor workspaces with activity</dt><dd>{{ usage.workspaces }} (their research is not viewable here)</dd>
+  {% else %}<dt>Gemini requests in the last 24 hours</dt><dd>{{ gemini_today }}</dd>{% endif %}
+  <dt>Access</dt><dd>{% if public %}Public site at {{ public.host }}. Every visitor has a private workspace; only you can open Settings.{% else %}This computer only. There is no login.{% endif %}</dd></dl></section>
 {% endblock %}

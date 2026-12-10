@@ -250,3 +250,9 @@ Built: owner sign-in and visitor limits (`web/public.py`), Turso snapshot storag
 (`turso.py`, `web/persist.py`), `dbtool turso-*` commands, `render.yaml`.
 Tested only against a fake Turso in memory and a local public-mode process. No
 Turso or Render account has been used; nothing has been pushed or deployed.
+
+Revision (same day): public mode now gives every visitor a private workspace and
+public AI analysis under shared limits (`web/workspaces.py`, `web/quota.py`),
+plus `/guide` and `/privacy`. Turso stores named files ("w-...", "control");
+the user's research is not uploaded. Tested locally with a fake Turso and local
+test websites; no real Turso, Render or Gemini use.
