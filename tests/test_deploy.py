@@ -8,6 +8,7 @@ import io
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -61,6 +62,11 @@ class TestCountryTable(unittest.TestCase):
                 self.assertEqual(self.table.country(address), country)
         self.assertEqual(len(self.table), 4)                 # IN rows merged, junk dropped
         self.assertEqual(self.table.meta["licence"], "CC BY 4.0")
+
+    def test_table_is_readable_by_the_runtime_user(self):
+        # Built as root in the image, read as the unprivileged "bizlens" user.
+        mode = stat.S_IMODE(make_table(self.folder).stat().st_mode)
+        self.assertEqual(mode, 0o644)
 
     def test_damaged_tables_are_refused(self):
         path = make_table(self.folder)

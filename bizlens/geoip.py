@@ -27,6 +27,7 @@ import gzip
 import io
 import ipaddress
 import json
+import os
 import re
 import struct
 import sys
@@ -96,6 +97,9 @@ def write_table(ranges, out: Path, source: str) -> None:
         for part in (starts_hi, starts_lo, ends_hi, ends_lo):
             handle.write(part.tobytes())
         handle.write(bytes(codes))
+    # Temporary files are created owner-only (0600). The table is public data
+    # and the app runs as another user than the build, so let everyone read it.
+    os.chmod(handle.name, 0o644)
     Path(handle.name).replace(out)
 
 
