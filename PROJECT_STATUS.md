@@ -269,3 +269,14 @@ other requests to the Render backend with a secret header (`frontend/`).
 The backend refuses requests without it, trusts forwarded host, address and
 country only with it, offers AI only in Gemini free-tier countries (fail
 closed), sends private pages uncached and keeps form tokens across restarts.
+
+Hosting change (2026-12-10, not committed): Render needs card verification,
+which the user refuses, so the public site is one SnapDeploy free container
+(`Dockerfile`) with Turso and Gemini free tier; the Vercel front end and
+`render.yaml` were removed (the optional proxy support stays in the code).
+Country for the AI check: offline DB-IP Lite table built at image build (CC BY
+4.0, attributed), fail closed. Forwarded addresses trusted only per
+`BIZLENS_PROXY_HOPS` (default 0, verify after deploy). If Turso is unreachable
+the site starts but refuses changes. Job polling every 2 seconds. Not built or
+deployed: the Docker image build (downloads the base image and DB-IP file) runs
+first on SnapDeploy.

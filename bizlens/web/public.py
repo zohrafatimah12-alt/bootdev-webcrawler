@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from aiohttp import web
 
 from bizlens.web.quota import Limits
+from bizlens.web.security import HOPS_KEY
 
 OWNER_COOKIE = "bizlens_owner"
 SESSION_SECONDS = 12 * 3600
@@ -45,6 +46,8 @@ class PublicConfig:
     limits: Limits
     proxy_secret: str = ""                       # shared with the front-end proxy
     backend_hosts: frozenset = field(default_factory=frozenset)
+    forwarded_hops: int = 0                      # trusted proxies (BIZLENS_PROXY_HOPS)
+    geoip_path: str = ""                         # country table (BIZLENS_GEOIP)
 
     @classmethod
     def from_environment(cls, environment=os.environ) -> "PublicConfig | None":
@@ -75,8 +78,12 @@ class PublicConfig:
                              "host name (Render sets RENDER_EXTERNAL_HOSTNAME itself).")
         if bad := [h for h in backend if not HOST_PATTERN.match(h)]:
             raise ValueError(f"Not a host name: {bad[0]}")
+        hops = environment.get("BIZLENS_PROXY_HOPS", "0").strip()
+        if not hops.isdigit() or int(hops) > 3:
+            raise ValueError("BIZLENS_PROXY_HOPS must be 0, 1, 2 or 3.")
         return cls(host, code, secret.encode(), Limits.from_environment(environment),
-                   proxy, frozenset(backend))
+                   proxy, frozenset(backend), int(hops),
+                   environment.get("BIZLENS_GEOIP", "").strip())
 
     def csrf_token(self) -> str:
         """Stable across restarts (free hosts sleep), so open forms keep working."""
@@ -138,23 +145,36 @@ PROXIED_KEY = "bizlens_proxied"          # set on the request by the security ch
 def client_ip(request: web.Request) -> str:
     """The visitor's address.
 
-    Through the verified proxy: the first X-Forwarded-For entry, which the proxy
-    writes itself. Otherwise the last entry (what the hosting platform saw);
-    earlier entries can be written by the visitor, so they are ignored.
+    - Through the verified front-end proxy: the first X-Forwarded-For entry,
+      which that proxy writes itself.
+    - Otherwise, with N trusted proxies (BIZLENS_PROXY_HOPS): the Nth entry from
+      the right, the one the outermost trusted proxy added. Entries further left
+      can be written by the visitor and are never used.
+    - With no trusted proxy (the default): the socket address.
     """
     entries = [e.strip() for e in request.headers.get("X-Forwarded-For", "").split(",")]
     entries = [e for e in entries if e]
-    if not entries:
-        return request.remote or "unknown"
-    return (entries[0] if request.get(PROXIED_KEY) else entries[-1])[:64]
+    if request.get(PROXIED_KEY) and entries:
+        return entries[0][:64]
+    hops = request.app.get(HOPS_KEY, 0)
+    if hops and len(entries) >= hops:
+        return entries[-hops][:64]
+    return request.remote or "unknown"
+
+
+GEO_KEY = web.AppKey("country_table", object)   # bizlens.geoip.CountryTable or None
 
 
 def visitor_country(request: web.Request) -> str:
-    """Two-letter country from the verified proxy, or "" when unknown."""
-    if not request.get(PROXIED_KEY):
-        return ""
-    country = request.headers.get("X-Vercel-IP-Country", "").strip().upper()
-    return country if re.fullmatch(r"[A-Z]{2}", country) else ""
+    """Two-letter country estimate, or "" when unknown.
+
+    From the verified front-end proxy's header, otherwise from the offline DB-IP
+    table and the visitor address chosen by client_ip()."""
+    if request.get(PROXIED_KEY):
+        country = request.headers.get("X-Vercel-IP-Country", "").strip().upper()
+        return country if re.fullmatch(r"[A-Z]{2}", country) else ""
+    table = request.app.get(GEO_KEY)
+    return table.country(client_ip(request)) if table is not None else ""
 
 
 def gemini_requests_last_day(connection) -> int:

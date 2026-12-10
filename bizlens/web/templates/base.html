@@ -74,6 +74,7 @@
     {% endif %}
     {% block content %}{% endblock %}
     <p class="caveat">Statements are AI-written from public web pages. A matching quote shows what a page said, not that it is true or means the same thing. Only you can mark a statement verified.</p>
+    {% if public %}<p class="caveat">Country estimates for the AI eligibility check: <a href="https://db-ip.com" rel="noopener noreferrer">IP Geolocation by DB-IP</a>, used under <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener noreferrer">CC BY 4.0</a> (converted to a compact lookup table).</p>{% endif %}
   </main>
 </div>
 <div class="tip" role="tooltip" hidden></div>

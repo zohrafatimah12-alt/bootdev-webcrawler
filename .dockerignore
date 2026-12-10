@@ -1,0 +1,17 @@
+# Never send private data or local state into an image.
+.env
+.env.*
+data/
+*.db
+*.db-*
+*.sqlite*
+report.json
+.git/
+.venv/
+__pycache__/
+*.py[oc]
+tests/
+docs/
+frontend/
+render.yaml
+*.md

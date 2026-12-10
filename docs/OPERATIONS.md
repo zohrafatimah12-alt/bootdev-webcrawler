@@ -106,8 +106,9 @@ to a workspace (there is no login to prove ownership).
 | `BIZLENS_OWNER_CODE` | Owner code (24+ characters) for `/owner`; only Settings and usage need it |
 | `BIZLENS_SECRET_KEY` | 32+ random characters, different from the owner code. Signs cookies and hashes addresses; changing it detaches every visitor from their workspace |
 | `BIZLENS_WORKSPACES` | Folder for workspace files and `control.db` |
-| `BIZLENS_PROXY_SECRET` | 32+ characters shared with the Vercel front end. When set, every request except `GET /healthz` must carry it in `X-BizLens-Proxy`; then (and only then) `X-Forwarded-Host`, the first `X-Forwarded-For` entry and `X-Vercel-IP-Country` are trusted |
-| `BIZLENS_BACKEND_HOST` | This server's own host name (Render sets `RENDER_EXTERNAL_HOSTNAME`, which is used instead) |
+| `BIZLENS_PROXY_HOPS` | 0 (default): forwarded headers are ignored and the socket address is the visitor. N: the Nth `X-Forwarded-For` entry from the right is the visitor (the one the outermost trusted proxy appended). Set only after the check in README "Deploy", step 5 |
+| `BIZLENS_GEOIP` | The DB-IP country table built by `python -m bizlens.geoip fetch` (the Dockerfile sets it). Missing or damaged: AI is refused for everyone |
+| `BIZLENS_PROXY_SECRET`, `BIZLENS_BACKEND_HOST` | Optional, unused by the SnapDeploy setup: a front-end proxy that sets `X-BizLens-Proxy`. Then only requests carrying it are answered and the proxy's `X-Forwarded-Host`, first `X-Forwarded-For` entry and `X-Vercel-IP-Country` are trusted |
 | `BIZLENS_LIMIT_*` | Optional limits, below |
 
 Shared limits live in `control.db` (copied to Turso, so restarts do not reset
@@ -125,10 +126,12 @@ them). Addresses are stored only as keyed hashes.
 | `WORKSPACE_MB` | 8 | one workspace file |
 | `RETENTION_DAYS` | 30 | unused workspaces are deleted (never less than 7) |
 
-AI analysis is offered only when the verified proxy reports a country listed in
+AI analysis is offered only when the visitor's estimated country is listed in
 `bizlens/web/regions.py`: Google's available regions minus the EEA, Switzerland
-and the UK (Gemini API terms allow only paid services there). Unknown countries
-are refused, so without the proxy nobody gets AI analysis. Recheck that list
+and the UK (Gemini API terms allow only paid services there). The estimate comes
+from the offline DB-IP table (`bizlens/geoip.py`, CC BY 4.0, attribution on
+every public page) and the address chosen by `BIZLENS_PROXY_HOPS`. Unknown
+countries are refused, so with no table or no trusted address nobody gets AI. Recheck that list
 against https://aistudio.google.com/docs/available-regions and the terms before
 changing it. Public pages are sent with `Cache-Control: private, no-store` so no
 shared cache keeps one visitor's page. The form token is derived from
@@ -142,7 +145,8 @@ the whole site; job pages are private to their workspace. Visitors must confirm
 they are 18+ and not in the EEA, Switzerland or the UK before an AI request
 (Google's free-tier terms); this is a self-declaration, not a check.
 
-**Retention.** Ten minutes after start and then every six hours, workspaces not used
+**Retention.** Ten minutes after start and then every six hours (on SnapDeploy,
+every wake lasts at least 15 minutes, so it runs on each wake), workspaces not used
 for `RETENTION_DAYS` days are deleted: the local file, every Turso copy and its
 activity record. "Used" is the latest of the recorded day (one write per
 workspace per day), this process's memory of requests, the file's change time
@@ -156,7 +160,7 @@ is never stored) and `/privacy`.
 
 ### Turso snapshots (`TURSO_DATABASE_URL` set)
 
-Render Free wipes the disk on every restart and after 15 idle minutes. BizLens
+Free container hosts wipe the disk on every restart, redeploy and wake. BizLens
 then keeps using SQLite locally and stores verified, compressed copies of the
 whole file in Turso (`bizlens/turso.py`), using `requests` and Turso's HTTP API.
 
@@ -165,11 +169,14 @@ whole file in Turso (`bizlens/turso.py`), using `requests` and Turso's HTTP API.
 | `TURSO_DATABASE_URL` | `libsql://NAME-ORG.turso.io` (the token is only sent to `*.turso.io` over HTTPS) |
 | `TURSO_AUTH_TOKEN` | Database token from `turso db tokens create NAME` |
 | `TURSO_FREE_PLAN_CONFIRMED` | `yes` only after checking: Free plan, no card, overages **not** enabled |
-| `BIZLENS_SNAPSHOT_KEEP` | Optional. 0 (default) never deletes snapshots; `render.yaml` sets 3 (the newest 3 copies of each file are kept) |
+| `BIZLENS_SNAPSHOT_KEEP` | Optional. 0 (default) never deletes snapshots; set 3 on SnapDeploy (the newest 3 copies of each file are kept) |
 
 - **Start:** if the local file is missing, the newest snapshot is downloaded,
   checked (SHA-256 and `integrity_check`) and written. An existing file is never
-  overwritten; saving is then off. If the restore fails, the app does not start.
+  overwritten; saving is then off. In public mode, if Turso cannot be reached
+  (down, archived, token revoked), the site still starts but shows "Storage is
+  unavailable" and refuses every change, so an empty file never replaces a
+  saved one. The single-database mode still refuses to start.
 - **Changes:** about 2 seconds after any change (and at shutdown), a new snapshot
   is saved if the file changed. If another copy saved a newer snapshot meanwhile,
   saving stops instead of replacing it.
@@ -189,19 +196,36 @@ whole file in Turso (`bizlens/turso.py`), using `requests` and Turso's HTTP API.
 
   Pulling to a new file is also an off-site backup you can keep.
 
-### Render Free (`render.yaml`)
+### SnapDeploy free tier (`Dockerfile`)
 
-Free web service, no card: 512 MB RAM, sleeps after 15 idle minutes (about a
-minute to wake), 750 hours a month, 5 GB outbound bandwidth, ephemeral disk.
-Render may suspend free services with unusually heavy outbound traffic, which is
-why visitor collections are small. Secrets are entered in Render's dashboard
-(`sync: false`), never in Git.
+Checked 2026-12-10 on snapdeploy.dev (docs "last verified 28 September 2026"):
+no card; 512 MB RAM, 0.25 vCPU; up to 4 containers; **100 container-hours a
+month per account**, counted only while running, refreshed every 30 days; when
+used up, containers cannot start until the refresh (no charge, no automatic
+upgrade); sleeps after about 15 idle minutes; a sleeping container answers every
+request with a 503 wake page and only a browser visit wakes it (60–90 seconds;
+about 2 minutes after 14 idle days); filesystem reset on restart, redeploy and
+wake; at most 100 requests a minute from one address (HTTP 429 for 10 minutes);
+5 deploys in 12 hours; outbound TCP 1–27017 except 3333 and 9000–9099; AWS
+US-East. Not documented: health-check path (BizLens answers `/` and `/healthz`
+on any host), stop signal and grace period, forwarded headers, request timeout.
+
+The image (`Dockerfile`): `python:3.13-slim`, dependencies from `uv.lock`, the
+DB-IP table downloaded and converted at build time (the build fails if it
+cannot be downloaded), an unprivileged user, Python as PID 1 so `SIGTERM` runs
+the shutdown save. `.dockerignore` keeps `.env`, `data/`, databases and Git
+history out of the build. Secrets are entered in SnapDeploy's settings only.
+
+Rebuild about once a month (any redeploy) so the country table stays current;
+DB-IP publishes a new Lite file each month.
 
 ### Still open before going public
 
-- [ ] Render account and a live deployment tested (Turso connection checked with
-      `turso-status` only; tests use a fake Turso)
-- [ ] Gemini terms: the EEA/CH/UK rule rests on visitors' self-declaration
+- [ ] SnapDeploy account and a live deployment tested (tests use a fake Turso;
+      the Docker image has not been built locally)
+- [ ] `BIZLENS_PROXY_HOPS` verified with the forged-header check
+- [ ] Gemini terms: the EEA/CH/UK rule rests on an IP country estimate and the
+      visitor's self-declaration; neither is proof of location
 - [ ] Egress is limited by the app's own address checks only (no network rules)
 - [ ] Fonts load from Google; self-host them if that matters to you
 

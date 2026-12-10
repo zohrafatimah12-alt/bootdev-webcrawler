@@ -27,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from bizlens import db
-from bizlens.turso import SnapshotStore
+from bizlens.turso import SnapshotStore, TursoError
 
 log = logging.getLogger("bizlens.workspaces")
 COOKIE = "bizlens_workspace"
@@ -90,7 +90,13 @@ class Workspaces:
             # Already restored or known to have no copy in Turso: nothing to fetch.
             if path.exists() or self.store is None or self.name(workspace) in self.store.base_ids:
                 return
-            await asyncio.to_thread(self.store.restore, path, self.name(workspace))
+            try:
+                await asyncio.to_thread(self.store.restore, path, self.name(workspace))
+            except TursoError as error:
+                # Never treat an unreachable copy as "no copy": refuse changes.
+                self.store.paused = (f"Storage is unavailable ({error}). Research "
+                                     "cannot be changed until it is back.")
+                log.error("workspace restore failed; changes are refused")
 
     async def read_path(self, workspace: str) -> Path:
         """The visitor's file, restored if needed, or the empty template."""
@@ -104,6 +110,8 @@ class Workspaces:
         path = self.path(workspace)
         if not path.exists():
             await self._restore(workspace)
+        if self.store is not None and self.store.paused:
+            raise TursoError(self.store.paused)    # never write over a lost copy
         if not path.exists():
             connection = db.connect(path)
             connection.close()

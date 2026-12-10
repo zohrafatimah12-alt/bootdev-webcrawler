@@ -47,27 +47,28 @@ URL -> safe collector -> page text and page types -> SQLite
     -> your review -> reports, comparisons, charts and exports
 ```
 
-Hosted architecture:
+Hosted architecture (one container, no proxy):
 
 ```text
-Browser ──HTTPS──> Vercel (frontend/)
-                   ├─ landing page, CSS, JavaScript, images: served by Vercel
-                   └─ every other path: forwarded to Render, with a secret
-                      x-bizlens-proxy header, visitor address and country
-Render (Python, aiohttp) ── refuses requests without the secret
-   ├─ server-rendered pages and JSON job status
-   ├─ collector, Gemini requests (free tier), evidence checks
-   ├─ one SQLite file per visitor workspace + control.db (limits)
-   └─ copies of each file ──> Turso (restored after restarts)
+Browser ──HTTPS──> SnapDeploy load balancer ──> one container (Dockerfile)
+                     Python aiohttp app: landing page, workspace, jobs,
+                     exports, guide and privacy pages, all server-rendered
+                     ├─ collector (robots.txt, address checks), Gemini free tier
+                     ├─ country estimate: offline DB-IP table (AI eligibility)
+                     ├─ one SQLite file per visitor workspace + control.db
+                     └─ copies of each file ──HTTPS──> Turso Free
+                         (restored when the container starts or a visitor returns)
 ```
 
-The browser only talks to the Vercel address, so the workspace cookie is a
-normal first-party cookie and no cross-site requests or CORS are involved.
+The browser talks to one address, so the workspace cookie is first-party and no
+cross-site requests or CORS are involved. Secrets stay in the container's
+environment and never reach the browser.
 
 | Part | Technology |
 |---|---|
 | Web app | Python 3.13, aiohttp, Jinja2 (server-rendered, plain CSS and JavaScript) |
-| Front end hosting | Vercel (static assets and a forwarding proxy, `frontend/`) |
+| Hosting | One Docker container on SnapDeploy's free tier (`Dockerfile`) |
+| Country estimate | DB-IP IP to Country Lite, CC BY 4.0, downloaded at image build |
 | Storage | SQLite; optional Turso copies for hosting |
 | Data and charts | Pandas, NumPy, Plotly |
 | AI | Google Gemini API **free tier** (no paid models, no retries, no tools) |
@@ -119,9 +120,9 @@ The hosted version needs no account:
    following `robots.txt`.
 2. **Preview the AI request.** You see the exact text that would be sent.
 3. **Confirm and send.** Tick that you are 18 or older and not in the EEA,
-   Switzerland or the UK, then send one request. AI is also refused when
-   Vercel's country estimate is in those places, where Google does not offer
-   Gemini, or unknown.
+   Switzerland or the UK, then send one request. AI is also refused when the
+   site's country estimate is in those places, where Google does not offer
+   Gemini, or unknown. The privacy page shows your estimate.
 4. **Read and review.** Check each statement against its quote, then verify or
    reject it.
 5. **Compare and export.** Add a second company, compare the two, and download
@@ -169,9 +170,11 @@ These points apply to the hosted version.
   - Google's terms require users to be 18 or older and do not allow free-tier
     apps for people in the EEA, Switzerland or the UK. The site asks visitors to
     confirm this. It cannot check it.
-- **Other services:** fonts load from Google Fonts, Vercel serves the site and
-  estimates the visitor's country (used only for the AI check, not stored), the
-  server runs on Render and backups are stored in Turso.
+- **Country estimate:** the server looks up the visitor's address in an
+  offline DB-IP table, only to decide whether AI may be offered; the estimate
+  is not stored. "IP Geolocation by DB-IP" is credited on every public page.
+- **Other services:** fonts load from Google Fonts, the container runs on
+  SnapDeploy (AWS, United States) and backups are stored in Turso.
 
 The full notice is at `/privacy` in the app.
 
@@ -180,61 +183,97 @@ The full notice is at `/privacy` in the app.
 The hosted version is built to cost nothing and to stop rather than incur
 charges.
 
-- **Vercel Hobby:** free with usage caps; a Hobby account that exceeds them can
-  be paused rather than charged. Forwarded requests time out after 120 seconds.
-- **Render Free:**
-  - The service sleeps after 15 idle minutes, and the first visit then takes
-    about a minute.
-  - It has 512 MB of memory and its disk is wiped on every restart.
+- **SnapDeploy free tier** (checked 2026-12-10; the provider was founded in
+  2026, so check its current terms):
+  - No card. 512 MB memory and 0.25 CPU, so collections are slower than on a
+    laptop; the app uses about 120 MB.
+  - **100 running hours a month** for the account. The container sleeps after
+    about 15 idle minutes, and sleeping time is free. Each visit therefore
+    costs its own length plus about 15 minutes: roughly 200–240 separate short
+    visits a month. When the hours run out the site stays off until they reset
+    (every 30 days); nothing is charged.
+  - **Cold starts:** a sleeping site shows SnapDeploy's wake page (HTTP 503)
+    for about 60–90 seconds, or up to about 2 minutes after 14 quiet days, and
+    then reloads. Only a browser visit wakes it; monitors and scripts do not.
+  - The disk is wiped on every restart, redeploy and wake: everything is
+    restored from Turso.
+  - One address may send at most 100 requests a minute; job pages poll every 2
+    seconds to stay far below that.
+  - Not documented by SnapDeploy: its health-check path, how long it waits
+    after asking the app to stop, and which forwarded headers it sets. BizLens
+    answers `/` and `/healthz` on any host, saves changes within seconds, and
+    trusts forwarded addresses only after you verify them (see Deploy).
 - **Turso Free:**
   - Workspaces and limits are saved there as verified, compressed copies and
     restored after a restart.
   - BizLens stops saving at its own budgets, far below the free limits, or when
     Turso refuses. The site then stays readable but refuses changes.
   - Overages must stay off.
-  - Turso archives free databases after 10 days without use.
+  - Turso archives free databases after 10 days without use. If that happens,
+    the site starts but shows "Storage is unavailable" and refuses changes
+    until you unarchive the database in the Turso dashboard. It never starts
+    over with empty data.
 - **Gemini free tier:** the limits are set per Google project and can change.
   When they run out, analysis stops until the next day.
+- **Country estimates** use DB-IP's free Lite data, which DB-IP describes as
+  less accurate than its paid data. VPNs and some mobile networks are placed
+  wrongly; an unknown country is always refused.
 - **Pages that need JavaScript** are not read, and some websites refuse automated
   visitors. BizLens says so instead of getting around it.
 - **Owner database:** the owner's local research database is never uploaded or
   opened by the hosted version, which starts with an empty Turso database.
 
-## Deploy (Vercel Hobby, Render Free, Turso Free)
+## Deploy (SnapDeploy free tier and Turso Free)
 
-No billing card is needed for any of these. Check each provider's current
-free-plan terms first, and never add a payment method or enable overages.
+No billing card is needed. Check each provider's current free-plan terms first,
+and never add a payment method, buy hours or enable overages.
 
-1. **Turso:** create a Free database and a database token; confirm overages are
-   **off**. Optionally check it with `uv run -m bizlens.dbtool turso-status`
-   (with `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` set in your shell); it only
-   creates empty tables. Never run `turso-push` for the public site.
+1. **Turso:** create a Free database and a new database token; confirm
+   overages are **off**. Never run `turso-push` for the public site: it starts
+   empty.
 2. **Gemini:** create a key in a Google AI Studio project without billing and
    note the requests-per-day limit AI Studio shows.
-3. **Render:** New > Blueprint, pick this repository. `render.yaml` creates the
-   Free web service `bizlens-api`, generates `BIZLENS_OWNER_CODE`,
-   `BIZLENS_SECRET_KEY` and `BIZLENS_PROXY_SECRET`, and asks for:
+3. **Two secrets, made on your own computer** (run twice, keep each result in
+   your password manager, never paste them into chat):
 
-   | Setting | Value |
+   ```bash
+   python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+   ```
+
+4. **SnapDeploy:** sign up with GitHub (no card), create a container from this
+   repository (it uses the `Dockerfile`; port 8000), and add these environment
+   variables in its settings:
+
+   | Variable | Value |
    |---|---|
-   | `BIZLENS_PUBLIC_HOST` | the Vercel host name, e.g. `bizlens-ai.vercel.app` |
+   | `BIZLENS_PUBLIC_HOST` | the container's host name, e.g. `bizlens.containers.snapdeploy.app` |
+   | `BIZLENS_OWNER_CODE` | the first secret (owner sign-in for Settings) |
+   | `BIZLENS_SECRET_KEY` | the second secret (signs visitor cookies; changing it detaches every visitor) |
+   | `BIZLENS_SNAPSHOT_KEEP` | `3` |
+   | `BIZLENS_PROXY_HOPS` | `0` at first (see step 5) |
    | `GEMINI_API_KEY`, `GEMINI_FREE_TIER_CONFIRMED` | your key, and `yes` once billing is confirmed off |
    | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `TURSO_FREE_PLAN_CONFIRMED` | your database, token, and `yes` |
+   | `BIZLENS_LIMIT_GEMINI_PER_DAY` | optional, below your AI Studio daily limit (default 20) |
 
-   The limits in `render.yaml` are the tested defaults; lower
-   `BIZLENS_LIMIT_GEMINI_PER_DAY` below your AI Studio limit if needed.
-4. **Vercel:** Add New > Project, import this repository, set Root Directory to
-   `frontend` and Framework Preset to "Other". Add environment variables
-   `BIZLENS_API_ORIGIN` (`https://<service>.onrender.com`) and
-   `BIZLENS_PROXY_SECRET` (copy it from Render's Environment page). Deploy.
-5. **Check:** `https://<service>.onrender.com/healthz` responds; opening any
-   other Render address directly is refused; through the Vercel address, two
-   browsers each research a company and cannot see each other's work;
-   comparison, exports and limits work; research is still there after a manual
-   restart on Render.
+   Every other limit has a tested default (see docs/OPERATIONS.md).
+5. **Verify the forwarded address before enabling AI.** With
+   `BIZLENS_PROXY_HOPS=0`, `/privacy` says your country could not be estimated
+   and AI is refused for everyone. Set it to `1`, restart, and open `/privacy`:
+   it should show your own country. Then, while the site is awake, run this
+   from your computer (8.8.8.8 is a US address you are not using):
 
-See [frontend/README.md](frontend/README.md) and
-[docs/OPERATIONS.md](docs/OPERATIONS.md#public-mode-bizlens_public_host-set).
+   ```bash
+   curl -s -H "X-Forwarded-For: 8.8.8.8" https://YOUR-HOST/privacy | grep -o "<strong>[A-Z][A-Z]</strong>"
+   ```
+
+   It must still print your own country. If it prints `US`, the platform passes
+   the header through unchanged: set `BIZLENS_PROXY_HOPS` back to `0`. If
+   `/privacy` shows "could not be estimated" with `1`, try `2`.
+6. **Check the site:** `/healthz` responds; two browsers each research a
+   company and cannot see each other's work; comparison, exports and limits
+   work; after a restart in SnapDeploy, research comes back.
+
+See [docs/OPERATIONS.md](docs/OPERATIONS.md#public-mode-bizlens_public_host-set).
 
 ## The original crawler
 

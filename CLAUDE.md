@@ -72,7 +72,8 @@ bizlens/
   web/public.py, web/persist.py     public mode settings; saving copies to Turso
   web/workspaces.py, web/quota.py   visitor workspaces; shared limits
   web/regions.py                    countries allowed Gemini free-tier requests
-frontend/                           Vercel: static assets + proxy to Render
+  geoip.py                          DB-IP country table (built in the Docker image)
+Dockerfile, .dockerignore           SnapDeploy container (no secrets, no data)
   web/templates/                    dashboard pages and export
   web/static/css/tokens.css         shared design tokens
   web/static/css/styles.css         landing page
@@ -217,9 +218,11 @@ analysis -> Pandas datasets -> web pages, Plotly charts and exports.
   cookie (`web/workspaces.py`) and never the owner's database; shared limits in
   `control.db` (`web/quota.py`); Settings only for the signed-in owner; AI needs
   the 18+/not-EEA-CH-UK confirmation and a country from `web/regions.py`
-  (fail closed). Behind Vercel (`frontend/`), only requests with
-  `BIZLENS_PROXY_SECRET` are answered and only then are forwarded headers
-  trusted. Never loosen these.
+  (fail closed; country from the offline DB-IP table in `geoip.py`, with its
+  CC BY 4.0 attribution on public pages). Forwarded addresses are trusted only
+  per `BIZLENS_PROXY_HOPS` (default 0) or with `BIZLENS_PROXY_SECRET`. If
+  Turso is unreachable, start but refuse changes; never write over a lost
+  copy. Never loosen these.
 - Retention (user's decision, 2026-12-10): workspaces unused for 30 days are
   deleted, locally and in Turso; Turso keeps 3 copies per file; usage events
   go after 40 days. Cleanup may only delete `w-<22 chars>` names, never a

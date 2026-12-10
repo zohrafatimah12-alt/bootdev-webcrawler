@@ -165,7 +165,7 @@
       const state = await response.json();
       failures = 0;
       update(state);
-      if (state.status === "running") setTimeout(poll, 1000);
+      if (state.status === "running") setTimeout(poll, 2000);   // 30 a minute at most
     } catch {
       failures += 1;
       if (failures < 5) setTimeout(poll, 2000);

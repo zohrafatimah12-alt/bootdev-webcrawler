@@ -37,17 +37,20 @@ from bizlens.web.public import (
     PublicConfig,
     RateLimiter,
     client_ip,
+    GEO_KEY,
     gemini_requests_last_day,
     visitor_country,
 )
 from bizlens.web.quota import Quota
 from bizlens.web.regions import ai_allowed
+from bizlens import geoip
 from bizlens.web import workspaces as workspace_cookies
 from bizlens.web.workspaces import Workspaces
 from bizlens.analysis import store as analysis_store
 from bizlens.web.security import (
     CSRF_KEY,
     HOSTS_KEY,
+    HOPS_KEY,
     HTTPS_KEY,
     PROXY_KEY,
     LOCAL_HOSTS,
@@ -828,7 +831,11 @@ async def public_rules(request, handler):
         # workspace that a visitor is using right now.
         used_today = not new_cookie and workspaces.mark_used(workspace)
         if changes and not app[PERSIST_KEY].paused:
-            request["db_path"] = str(await workspaces.write_path(workspace))
+            try:
+                request["db_path"] = str(await workspaces.write_path(workspace))
+            except turso.TursoError as error:
+                return message_page(request, "Saving is paused",
+                                    f"{error} Nothing was changed or charged.", 503)
         elif new_cookie:
             request["db_path"] = str(workspaces.template)
         else:
@@ -900,7 +907,24 @@ async def guide_page(request):
 
 
 async def privacy_page(request):
-    return render(request, "privacy.html")
+    country = visitor_country(request) if request.app[PUBLIC_KEY] else ""
+    return render(request, "privacy.html", country=country,
+                  ai_here=bool(country) and ai_allowed(country),
+                  geo=request.app.get(GEO_KEY) is not None)
+
+
+def load_country_table(path: str):
+    """The DB-IP country table, or None (then AI requests are refused)."""
+    if not path:
+        return None
+    try:
+        table = geoip.CountryTable.load(path)
+    except (OSError, ValueError) as error:
+        log.error("Country table unusable (%s); AI analysis is refused.",
+                  type(error).__name__)
+        return None
+    log.info("Country table: %s ranges from %s", len(table), table.meta.get("source"))
+    return table
 
 
 RETENTION_FIRST_SECONDS = 600          # first check ten minutes after start
@@ -975,9 +999,18 @@ def create_app(
         if snapshots is not None and "control" not in snapshots.base_ids:
             # Shared limits come back from Turso first, so a restart cannot reset
             # them. An existing local file is kept and saving is paused instead.
-            log.info("limits: %s", snapshots.restore(control, "control"))
+            # If Turso cannot be reached (down, archived, token revoked), the site
+            # still starts so visitors see why, but refuses every change.
+            try:
+                log.info("limits: %s", snapshots.restore(control, "control"))
+            except turso.TursoError as error:
+                snapshots.paused = (f"Storage is unavailable ({error}). Research "
+                                    "cannot be changed until it is back.")
+                log.error("Turso restore failed at start; changes are refused.")
         app[QUOTA_KEY] = Quota(control, public.limits)
         app[HOSTS_KEY] = frozenset({public.host})
+        app[HOPS_KEY] = public.forwarded_hops
+        app[GEO_KEY] = load_country_table(public.geoip_path)
         if public.proxy_secret:
             app[PROXY_KEY] = public
         db_path = app[WORKSPACES_KEY].template      # never the owner's database
@@ -1072,9 +1105,13 @@ def main() -> None:
         host, port = "0.0.0.0", int(environment.get("PORT", args.port))
         if snapshots is None:
             log.warning("Public mode without Turso: research is lost on every restart.")
-        if not public.proxy_secret:
-            log.warning("No BIZLENS_PROXY_SECRET: visitor countries are unknown, so AI "
-                        "analysis is refused for everyone.")
+        if not public.proxy_secret and not public.geoip_path:
+            log.warning("No country source (BIZLENS_GEOIP): AI analysis is refused "
+                        "for everyone.")
+        if not public.proxy_secret and not public.forwarded_hops:
+            log.warning("BIZLENS_PROXY_HOPS is 0: visitor addresses are the socket "
+                        "address, so per-visitor limits act site-wide and countries "
+                        "are unknown. Set it after checking the forwarded headers.")
     if public is not None:
         root = Path(environment.get("BIZLENS_WORKSPACES", Path(args.db).parent / "workspaces"))
         if snapshots is not None and root.exists() and any(root.glob("*.db")):

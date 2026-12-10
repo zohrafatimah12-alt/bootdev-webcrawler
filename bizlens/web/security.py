@@ -19,6 +19,11 @@ HTTPS_KEY = web.AppKey("https_only", bool)
 # Public mode behind a proxy: a PublicConfig whose proxy_secret is set.
 PROXY_KEY = web.AppKey("proxy", object)
 PROXIED = "bizlens_proxied"
+# How many trusted proxies append to X-Forwarded-For in front of this server
+# (public mode, no front-end proxy). 0 = trust none and use the socket address.
+HOPS_KEY = web.AppKey("forwarded_hops", int)
+# Paths any Host may fetch: platform health checks (no data, nothing changes).
+ANY_HOST_PATHS = ("/healthz", "/")
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; "
@@ -35,7 +40,7 @@ def new_token() -> str:
 
 @web.middleware
 async def protect(request: web.Request, handler):
-    health = request.path == "/healthz" and request.method == "GET"
+    health = request.path in ANY_HOST_PATHS and request.method in ("GET", "HEAD")
     public_host = request.host
     proxy = request.app.get(PROXY_KEY)
     if proxy is not None:
