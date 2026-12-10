@@ -215,6 +215,10 @@ DB-IP table downloaded and converted at build time (the build fails if it
 cannot be downloaded), an unprivileged user, Python as PID 1 so `SIGTERM` runs
 the shutdown save. `.dockerignore` keeps `.env`, `data/`, databases and Git
 history out of the build. Secrets are entered in SnapDeploy's settings only.
+The image sets `BIZLENS_REQUIRE_PUBLIC=1`: without `BIZLENS_PUBLIC_HOST` the
+container exits with "BIZLENS_PUBLIC_HOST is not set" instead of starting the
+local mode on 127.0.0.1, which the platform cannot reach. Public mode binds
+`0.0.0.0` on `PORT` (8000).
 
 Rebuild about once a month (any redeploy) so the country table stays current;
 DB-IP publishes a new Lite file each month.

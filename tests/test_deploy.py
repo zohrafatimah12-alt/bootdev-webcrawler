@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 from bizlens import geoip, turso
+from bizlens.web import app as app_module
 from bizlens.web.app import PERSIST_KEY
 from bizlens.web.public import PublicConfig
 from bizlens.web.quota import Limits
@@ -320,6 +321,38 @@ class TestProcessSignals(unittest.TestCase):
                 if process.poll() is None:
                     process.kill()
             self.assertFalse((Path(folder) / "never.db").exists())   # owner DB never made
+
+
+class TestProductionStartup(unittest.TestCase):
+    """What the container's CMD does with the Dockerfile's environment."""
+
+    def run_main(self, extra):
+        environment = {"BIZLENS_REQUIRE_PUBLIC": "1", "PORT": "8000",
+                       "BIZLENS_GEOIP": "", **extra}
+        with mock.patch.dict(os.environ, environment, clear=True), \
+                mock.patch.object(sys, "argv", ["bizlens.web.app"]), \
+                mock.patch("bizlens.web.app.web.run_app") as run_app, \
+                tempfile.TemporaryDirectory() as folder:
+            os.environ["BIZLENS_WORKSPACES"] = str(Path(folder) / "ws")
+            os.environ["BIZLENS_DB"] = str(Path(folder) / "never.db")
+            app_module.main()
+            self.assertFalse((Path(folder) / "never.db").exists())
+        return run_app
+
+    def test_public_mode_binds_all_interfaces_on_port_8000(self):
+        run_app = self.run_main({"BIZLENS_PUBLIC_HOST": HOST, "BIZLENS_OWNER_CODE": CODE,
+                                 "BIZLENS_SECRET_KEY": SECRET})
+        run_app.assert_called_once()
+        self.assertEqual(run_app.call_args.kwargs["host"], "0.0.0.0")
+        self.assertEqual(run_app.call_args.kwargs["port"], 8000)
+
+    def test_container_without_public_host_refuses_instead_of_binding_loopback(self):
+        with self.assertRaises(SystemExit) as stopped:
+            self.run_main({})
+        self.assertIn("BIZLENS_PUBLIC_HOST is not set", str(stopped.exception.code))
+
+    def test_dockerfile_requires_public_mode(self):
+        self.assertIn("BIZLENS_REQUIRE_PUBLIC=1", (ROOT / "Dockerfile").read_text())
 
 
 class TestDockerfile(unittest.TestCase):

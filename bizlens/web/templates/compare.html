@@ -14,6 +14,11 @@
 {% if result %}
 {% for r in result.relations %}<p class="banner {{ 'banner-warn' if r.status != 'confirmed' }}"><strong>{{ result.labels[0] }} and {{ r.with }}:</strong> {{ r.message }}</p>{% endfor %}
 <section class="card"><h2>Summary</h2>{% for line in result.summary %}<p>{{ line }}</p>{% endfor %}
+  <h3>What each column rests on</h3>
+  <div class="table-wrap"><table><thead><tr><th scope="col">Company</th><th scope="col">Pages read</th><th scope="col">Pages that could not be read</th><th scope="col">Statements shown</th><th scope="col">Verified by you</th></tr></thead>
+  <tbody>{% for b in result.basis %}<tr><th scope="row">{{ b.label }}</th><td>{{ b.pages }}{% if b.status == 'partial' %} (stopped early){% endif %}</td><td>{{ b.failed }}</td><td>{{ b.statements }}</td><td>{{ b.verified }}</td></tr>{% endfor %}</tbody></table></div>
+  {% for b in result.basis %}{% for line in b.limits + b.warnings %}<p class="caveat"><strong>{{ b.label }}:</strong> {{ line }}</p>{% endfor %}{% endfor %}
+  <p class="caveat">Only pages BizLens could read are covered. A missing statement means the pages read did not say it, not that the company lacks it.</p>
   <details><summary>What is missing, by company</summary>{% for company in result.missing %}<h3>{{ company.label }}</h3>{% if company['items'] %}<ul>{% for i in company['items'] %}<li>{{ i }}</li>{% endfor %}</ul>{% else %}<p>Every dimension has a saved statement.</p>{% endif %}{% endfor %}</details></section>
 {% for c in charts %}{{ m.chart(c, loop.index) }}{% endfor %}
 <nav class="chips" aria-label="Show one dimension" data-dimensions><button type="button" class="active" data-dimension="" aria-pressed="true">All dimensions</button>{% for row in result.rows %}<button type="button" data-dimension="{{ row.key }}" aria-pressed="false">{{ row.title }}</button>{% endfor %}</nav>

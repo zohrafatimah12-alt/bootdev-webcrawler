@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import hashlib
 import heapq
+import re
 import sys
 import zlib
 from collections import Counter
@@ -54,6 +55,11 @@ SITEMAP_TYPES = ("about", "pricing", "products", "solutions", "partners", "inves
 QUERY_PENALTY = 10   # ?page=2 and similar wait until plain pages are done
 MAX_RATE_LIMITS = 3
 THIN_TEXT_CHARS = 200
+# A "not found" page served with HTTP 200 (a soft 404), judged from the title
+# and main heading only, so ordinary text mentioning "not found" is kept.
+NOT_FOUND = re.compile(
+    r"^\s*404\s*$|\b(?:page|file|content|resource)\s+(?:was\s+)?not\s+found\b"
+    r"|\b404\b.{0,20}\bnot\s+found\b|\berror\s*404\b|\b404\s+error\b", re.I)
 ENCODINGS = {"": None, "identity": None, "gzip": 16 + zlib.MAX_WBITS,
              "x-gzip": 16 + zlib.MAX_WBITS, "deflate": zlib.MAX_WBITS}
 
@@ -346,14 +352,21 @@ class SafeCrawler(AsyncCrawler):
             if self._rate_limits >= MAX_RATE_LIMITS:
                 self.should_stop = True
 
-    async def _store(self, response: Response, depth: int, source_type: str) -> None:
+    async def _store(self, response: Response, depth: int, source_type: str,
+                     requested: str = "") -> None:
         url = clean_url(response.url)
         key = page_key(url)
         # Decided by the final address, so a redirect cannot upgrade a source.
         if URL(url).host in self.user_hosts:
             source_type = "user_provided"
+        # A page that sends visitors to a sign-in screen is not company content.
+        if (skip_reason(url) == "account_or_cart_page"
+                and skip_reason(requested or url) != "account_or_cart_page"):
+            raise FetchError("login_required", f"redirected to {url}")
         data = page_data_from_html(response.body, url)
         content = extract_content(response.body)
+        if NOT_FOUND.search(content["title"]) or NOT_FOUND.search(data["heading"] or ""):
+            raise FetchError("not_found_page", "the page says it was not found")
         placeholders = content.pop("placeholders")
         digest = hashlib.sha256(content["text"].encode()).hexdigest()
         path = key.split("?", 1)[0]
@@ -382,7 +395,7 @@ class SafeCrawler(AsyncCrawler):
     async def _visit(self, url: str, depth: int, source_type: str) -> None:
         try:
             response = await self._request(url, scope=self.allowed_hosts, robots=True)
-            await self._store(response, depth, source_type)
+            await self._store(response, depth, source_type, url)
         except FetchError as error:
             self._fail(url, error)
         except Exception as error:   # one bad page must not end the crawl
@@ -422,7 +435,11 @@ class SafeCrawler(AsyncCrawler):
 
         await self.add_page_visit(page_key(self.base_url))
         await self.add_page_visit(page_key(response.url))
-        await self._store(response, 0, "company_website")
+        try:
+            await self._store(response, 0, "company_website", self.base_url)
+        except FetchError as error:
+            self._fail(self.base_url, error)
+            return False
         return True
 
     async def _discover_sitemaps(self) -> None:
@@ -502,6 +519,16 @@ class SafeCrawler(AsyncCrawler):
                 f"{blocked} request(s) were refused or unavailable. "
                 "The site may block automated visitors; BizLens does not bypass this."
             )
+        walls = sum(1 for f in result.failures if f.reason == "login_required")
+        if walls:
+            result.warnings.append(
+                f"{walls} page(s) asked visitors to sign in. BizLens does not log in, "
+                "so that content is missing from this research.")
+        gone = sum(1 for f in result.failures if f.reason == "not_found_page")
+        if gone:
+            result.warnings.append(
+                f"{gone} page(s) said they were not found although the site answered "
+                "normally. They were not saved.")
         if self._placeholder_pages:
             result.warnings.append(
                 f"{self._placeholder_pages} page(s) showed loading placeholders. Content "

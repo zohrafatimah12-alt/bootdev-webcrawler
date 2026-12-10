@@ -4,6 +4,7 @@ No AI is involved and nothing is scored or ranked. The first company is the one
 the others are compared with.
 """
 
+import json
 import sqlite3
 
 from bizlens.analysis.evidence import billing_period, price_currency, shows_price
@@ -116,6 +117,32 @@ def relation(connection: sqlite3.Connection, a: dict, b: dict) -> dict:
             "message": f"{message} Treat this as a comparison you chose."}
 
 
+def basis(connection: sqlite3.Connection, context: dict, label: str) -> dict:
+    """What a company's comparison rests on: its crawl and its statements."""
+    run = context["run"]
+    pages = connection.execute(
+        "SELECT COUNT(*) FROM pages WHERE crawl_run_id = ?", (run["id"],)).fetchone()[0]
+    failed = connection.execute(
+        "SELECT COUNT(*) FROM fetch_failures WHERE crawl_run_id = ?", (run["id"],)).fetchone()[0]
+    try:
+        warnings = [str(w) for w in json.loads(run.get("warnings") or "[]")]
+    except ValueError:
+        warnings = []
+    shown = [c for c in context["claims"] if c["label"] not in ("not_found", "not_verified")]
+    verified = sum(verification(c) == "verified" for c in shown)
+    limits = []
+    if not context["profile"]:
+        limits.append("Not analyzed yet, so nothing can be compared.")
+    elif not verified:
+        limits.append("You have not verified any statement yet. Every statement shown is "
+                      "AI-written and only checked against quotes.")
+    if run["status"] == "partial":
+        limits.append("The collection stopped early, so some pages were not read.")
+    return {"label": label, "pages": pages, "failed": failed, "statements": len(shown),
+            "verified": verified, "status": run["status"], "warnings": warnings,
+            "limits": limits}
+
+
 def label_of(context: dict) -> str:
     return context["company"]["name"] or context["company"]["domain"]
 
@@ -149,4 +176,5 @@ def compare(connection: sqlite3.Connection, contexts: list[dict]) -> dict:
     relations = [{"with": labels[i], **relation(connection, contexts[0], contexts[i])}
                  for i in range(1, len(contexts))]
     return {"rows": rows, "labels": labels, "relations": relations, "summary": summary,
-            "missing": missing}
+            "missing": missing,
+            "basis": [basis(connection, c, label) for c, label in zip(contexts, labels)]}

@@ -32,6 +32,7 @@ USER bizlens
 ENV BIZLENS_WORKSPACES=/app/data/workspaces \
     BIZLENS_DB=/app/data/bizlens.db \
     BIZLENS_GEOIP=/app/geoip/country.bin \
+    BIZLENS_REQUIRE_PUBLIC=1 \
     PORT=8000
 EXPOSE 8000
 

@@ -1099,6 +1099,12 @@ def main() -> None:
         snapshots = turso.store_from_environment(environment)
     except (ValueError, turso.TursoError) as error:
         sys.exit(f"Cannot start: {error}")
+    if public is None and environment.get("BIZLENS_REQUIRE_PUBLIC") == "1":
+        # The container image: local mode would bind 127.0.0.1 (unreachable) and
+        # has no visitor isolation, so it must never serve a hosted site.
+        sys.exit("Cannot start: BIZLENS_PUBLIC_HOST is not set. Hosted containers "
+                 "run only in public mode, on 0.0.0.0 and PORT. Add it (with "
+                 "BIZLENS_OWNER_CODE and BIZLENS_SECRET_KEY) in the host's settings.")
     host, port = args.host, args.port
     if public is not None:
         # The platform's proxy reaches the app on all interfaces, on its PORT.

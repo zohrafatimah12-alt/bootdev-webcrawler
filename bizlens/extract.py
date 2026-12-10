@@ -49,6 +49,13 @@ SKIP_SEGMENTS = {
     "reset-password", "wishlist", "search", "wp-admin", "wp-login.php",
 }
 ICON_CLASSES = re.compile(r"material-(icons|symbols)|google-material|(^|\s)fa-(solid|regular|brands)")
+# Cookie and consent banners (common consent tools and naming). Matched on id
+# and class names only, never on visible words, so a page about cookies stays.
+CONSENT_NAMES = re.compile(
+    r"onetrust|cookiebot|cybotcookie|cookieconsent|cookie-?(?:banner|consent|notice|bar|"
+    r"law|popup|modal|notification|disclaimer)|cc-(?:window|banner)|gdpr-?(?:banner|consent)"
+    r"|consent-?(?:banner|manager|popup|modal)|truste-consent|osano-cm|usercentrics|didomi"
+    r"|qc-cmp|cmp-?banner", re.I)
 PLACEHOLDER_LINES = {"loading...", "loading…", "no results found."}
 # Individual people's profiles are not company research.
 PROFILE_SEGMENTS = {"u", "user", "profile", "profiles"}
@@ -190,6 +197,8 @@ def extract_content(html: str) -> dict:
         tag.extract()
     # Icon fonts spell their glyph names as text ("check", "navigate_next").
     for tag in body.find_all(class_=ICON_CLASSES):
+        tag.extract()
+    for tag in [*body.find_all(id=CONSENT_NAMES), *body.find_all(class_=CONSENT_NAMES)]:
         tag.extract()
     for comment in body.find_all(string=lambda s: isinstance(s, Comment)):
         comment.extract()

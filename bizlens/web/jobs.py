@@ -38,6 +38,8 @@ REASONS = {
     "off_site_redirect": "A page redirected to a different website",
     "unsupported_encoding": "The page uses a compression BizLens does not support",
     "bad_encoding": "The page's compressed content is damaged",
+    "login_required": "The page asks visitors to sign in; BizLens does not log in",
+    "not_found_page": "The page says it was not found",
 }
 
 
