@@ -121,6 +121,7 @@ them). Addresses are stored only as keyed hashes.
 | `COLLECT_PER_DOMAIN_DAY` | 3 | one target website, whole site |
 | `MAX_PAGES` / `MAX_EXTRA_URLS` | 10 / 2 | per collection |
 | `WORKSPACE_MB` | 8 | one workspace file |
+| `RETENTION_DAYS` | 30 | unused workspaces are deleted (never less than 7) |
 
 Gemini's real free limits are per Google project and shown only in AI Studio;
 set `GEMINI_PER_DAY` below the requests-per-day shown there. Requests count
@@ -129,6 +130,15 @@ for a collection that already has a saved result. One job runs at a time for
 the whole site; job pages are private to their workspace. Visitors must confirm
 they are 18+ and not in the EEA, Switzerland or the UK before an AI request
 (Google's free-tier terms); this is a self-declaration, not a check.
+
+**Retention.** Ten minutes after start and then every six hours, workspaces not used
+for `RETENTION_DAYS` days are deleted: the local file, every Turso copy and its
+activity record. "Used" is the latest of the recorded day (one write per
+workspace per day), this process's memory of requests, the file's change time
+and the newest Turso copy. Never deleted: a workspace with a running job or
+unsaved changes, one visited inside the window, the shared `control` file, the
+template, or anything not named `w-<22 characters>.db`. Turso deletion accepts
+only `w-` names. While saving is paused, nothing is deleted.
 
 Pages for visitors: `/guide` (steps and a clearly labelled fictional sample that
 is never stored) and `/privacy`.
@@ -144,7 +154,7 @@ whole file in Turso (`bizlens/turso.py`), using `requests` and Turso's HTTP API.
 | `TURSO_DATABASE_URL` | `libsql://NAME-ORG.turso.io` (the token is only sent to `*.turso.io` over HTTPS) |
 | `TURSO_AUTH_TOKEN` | Database token from `turso db tokens create NAME` |
 | `TURSO_FREE_PLAN_CONFIRMED` | `yes` only after checking: Free plan, no card, overages **not** enabled |
-| `BIZLENS_SNAPSHOT_KEEP` | Optional. 0 (default) never deletes snapshots |
+| `BIZLENS_SNAPSHOT_KEEP` | Optional. 0 (default) never deletes snapshots; `render.yaml` sets 3 (the newest 3 copies of each file are kept) |
 
 - **Start:** if the local file is missing, the newest snapshot is downloaded,
   checked (SHA-256 and `integrity_check`) and written. An existing file is never
@@ -178,9 +188,9 @@ why visitor collections are small. Secrets are entered in Render's dashboard
 
 ### Still open before going public
 
-- [ ] Real Turso and Render accounts tested (only a fake Turso has been used)
+- [ ] Render account and a live deployment tested (Turso connection checked with
+      `turso-status` only; tests use a fake Turso)
 - [ ] Gemini terms: the EEA/CH/UK rule rests on visitors' self-declaration
-- [ ] Retention: workspaces are kept until removed by hand; decide a policy
 - [ ] Egress is limited by the app's own address checks only (no network rules)
 - [ ] Fonts load from Google; self-host them if that matters to you
 

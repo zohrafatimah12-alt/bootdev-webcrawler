@@ -17,7 +17,7 @@
   <li>Fonts are loaded from Google Fonts, so your browser contacts Google when pages load.</li>
 </ul></section>
 <section class="card"><h2>How long it is kept</h2>
-<p>{% if public %}Research stays until the site owner removes it. There is currently no automatic deletion and no way for the site to delete a single workspace on request, because there are no accounts to prove ownership. If you clear your cookie, your workspace remains stored but you can no longer open it.{% else %}Everything stays in the database file on this computer until you delete it.{% endif %}</p>
+<p>{% if public %}A workspace that is not used for {{ public.limits.retention_days }} days is deleted automatically, together with its backup copies. Opening any page with your workspace cookie counts as use. The backup service keeps at most the three newest copies of each workspace. Usage counts for limits are deleted after 40 days. There is no other way to delete a single workspace on request, because there are no accounts to prove ownership. If you clear your cookie, your workspace stays stored until it is deleted for inactivity, but you can no longer open it.{% else %}Everything stays in the database file on this computer until you delete it.{% endif %}</p>
 </section>
 <section class="card"><h2>Who may use it</h2><p>{% if public %}You must be 18 or older. AI analysis is not offered to people in the European Economic Area, Switzerland or the United Kingdom, because Google's free tier does not allow it there.{% else %}This copy runs only on this computer.{% endif %}</p></section>
 {% endblock %}

@@ -28,6 +28,7 @@ class Persister:
         self.last_message = ""
         self._task: asyncio.Task | None = None
         self._dirty: dict[str, Path] = {}
+        self._saving: asyncio.Future | None = None   # the save in progress
 
     @property
     def enabled(self) -> bool:
@@ -37,6 +38,10 @@ class Persister:
     def paused(self) -> str:
         """Why changes are refused (empty when saving works or is not used)."""
         return self.store.paused if self.store else ""
+
+    def pending(self) -> set[str]:
+        """Names with changes not yet saved."""
+        return set(self._dirty)
 
     def schedule(self, name: str = "main", path: str | Path | None = None) -> None:
         if not self.store or self.paused:
@@ -53,7 +58,9 @@ class Persister:
         while self._dirty and not self.paused:
             name, path = next(iter(self._dirty.items()))
             del self._dirty[name]
-            if not await self._save(name, path):
+            # Shielded: flush() cancels this loop but must wait for this save.
+            self._saving = asyncio.ensure_future(self._save(name, path))
+            if not await asyncio.shield(self._saving):
                 if self.paused:
                     return
                 self._dirty.setdefault(name, path)
@@ -91,6 +98,8 @@ class Persister:
                 await self._task
             except asyncio.CancelledError:
                 pass
+        if self._saving is not None and not self._saving.done():
+            await self._saving                 # finish the save already under way
         while self.store and not self.paused and self._dirty:
             name, path = next(iter(self._dirty.items()))
             del self._dirty[name]

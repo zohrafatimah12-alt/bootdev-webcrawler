@@ -5,7 +5,7 @@
 
 <section class="card"><h2>Before you start</h2>
 <ul>
-  <li>{% if public %}No sign-up. Your research is private to this browser: BizLens keeps it with a cookie. If you clear cookies or use another browser, you lose access, so export what you want to keep.{% else %}Everything stays on this computer.{% endif %}</li>
+  <li>{% if public %}No sign-up. Your research is private to this browser: BizLens keeps it with a cookie. If you clear cookies or use another browser, you lose access, and a workspace unused for {{ public.limits.retention_days }} days is deleted, so export what you want to keep.{% else %}Everything stays on this computer.{% endif %}</li>
   <li>BizLens reads only public pages, follows each site's robots.txt, and does not get around blocks. Some sites cannot be read.</li>
   <li>Statements are written by AI and checked by code against quotes from the pages. A matching quote shows what a page said, not that it is true.</li>
   {% if public %}<li>AI analysis uses Google Gemini's free tier and a small shared daily allowance. You must be 18 or older and not in the European Economic Area, Switzerland or the United Kingdom to use it.</li>{% endif %}

@@ -2,6 +2,7 @@
 demo with an owner sign-in when BIZLENS_PUBLIC_HOST is set (see web/public.py)."""
 
 import argparse
+import asyncio
 import hashlib
 import hmac
 import json
@@ -805,12 +806,19 @@ async def public_rules(request, handler):
         if workspace is None:
             workspace = new_cookie = Workspaces.new_id()
         request["workspace"] = workspace
+        # Remembered before the file is opened, so retention never deletes a
+        # workspace that a visitor is using right now.
+        used_today = not new_cookie and workspaces.mark_used(workspace)
         if changes and not app[PERSIST_KEY].paused:
             request["db_path"] = str(await workspaces.write_path(workspace))
         elif new_cookie:
             request["db_path"] = str(workspaces.template)
         else:
             request["db_path"] = str(await workspaces.read_path(workspace))
+        quota = app[QUOTA_KEY]
+        if (used_today or (new_cookie and changes)) and (changes or workspaces.has_data(
+                workspace)) and quota.touch(workspace):
+            app[PERSIST_KEY].schedule("control", quota.path)
     if owner_only(request) and not is_owner(request):
         return message_page(request, "Owner only",
                             "Settings are only for the owner of this site.", 403, back="/owner")
@@ -875,6 +883,47 @@ async def guide_page(request):
 
 async def privacy_page(request):
     return render(request, "privacy.html")
+
+
+RETENTION_FIRST_SECONDS = 600          # first check ten minutes after start
+RETENTION_EVERY_SECONDS = 6 * 3600
+
+
+async def run_retention(app: web.Application) -> list[str]:
+    """Delete visitor workspaces unused for the retention period (public mode).
+
+    Never touches a workspace with a running job or changes not yet saved, the
+    shared limits file or the owner's database (they never match a workspace)."""
+    workspaces, quota, persister = app[WORKSPACES_KEY], app[QUOTA_KEY], app[PERSIST_KEY]
+    if workspaces is None or persister.paused:
+        return []
+    active = app[JOBS_KEY].active
+    keep = {name[2:] for name in persister.pending() if name.startswith("w-")}
+    if active is not None and active.workspace:
+        keep.add(active.workspace)
+    try:
+        deleted = await workspaces.cleanup(quota, quota.limits.retention_days,
+                                           keep=frozenset(keep))
+    except turso.TursoError as error:
+        log.warning("retention stopped: %s", error)
+        return []
+    if quota.prune_events() or deleted:
+        persister.schedule("control", quota.path)
+    return deleted
+
+
+async def retention_task(app: web.Application):
+    async def loop():
+        await asyncio.sleep(RETENTION_FIRST_SECONDS)
+        while True:
+            try:
+                await run_retention(app)
+            except Exception as error:   # never stop the site over cleanup
+                log.error("retention failed: %s", type(error).__name__)
+            await asyncio.sleep(RETENTION_EVERY_SECONDS)
+    task = asyncio.create_task(loop())
+    yield
+    task.cancel()
 
 
 def create_app(
@@ -964,6 +1013,9 @@ def create_app(
     get("/vendor/plotly.min.js", plotly_js)
     app.router.add_static("/static/", STATIC_DIR)
     app.on_response_prepare.append(add_security_headers)
+
+    if public is not None:
+        app.cleanup_ctx.append(retention_task)
 
     async def close_jobs(application):
         await application[JOBS_KEY].close()

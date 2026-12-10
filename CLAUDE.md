@@ -215,10 +215,15 @@ analysis -> Pandas datasets -> web pages, Plotly charts and exports.
   cookie (`web/workspaces.py`) and never the owner's database; shared limits in
   `control.db` (`web/quota.py`); Settings only for the signed-in owner; AI needs
   the 18+/not-EEA-CH-UK confirmation. Never loosen these.
+- Retention (user's decision, 2026-12-10): workspaces unused for 30 days are
+  deleted, locally and in Turso; Turso keeps 3 copies per file; usage events
+  go after 40 days. Cleanup may only delete `w-<22 chars>` names, never a
+  workspace with a running job, unsaved changes or a visit inside the window.
 - Turso (`bizlens/turso.py`): snapshots of the SQLite file only. Never overwrite
   a local file, never save over a newer snapshot, stop at the budgets or a
   BLOCKED reply, never enable overages, never delete snapshots unless
-  `BIZLENS_SNAPSHOT_KEEP` is set. The token only goes to `*.turso.io`.
+  `BIZLENS_SNAPSHOT_KEEP` is set (or by workspace retention). The token only
+  goes to `*.turso.io`.
 - Keep the Host check (DNS rebinding), CSRF token plus Origin/Sec-Fetch-Site
   checks on every POST, the CSP (no inline scripts) and
   `Referrer-Policy: same-origin` (`no-referrer` breaks form Origin headers).

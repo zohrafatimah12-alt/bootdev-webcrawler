@@ -16,6 +16,9 @@ from dataclasses import dataclass, fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+# Usage events are kept only as long as a limit can need them (a calendar month).
+EVENT_DAYS = 40
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
     id        INTEGER PRIMARY KEY,
@@ -26,6 +29,11 @@ CREATE TABLE IF NOT EXISTS events (
     domain    TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS events_kind_at ON events (kind, at);
+-- Last day each workspace was used, for the retention policy.
+CREATE TABLE IF NOT EXISTS activity (
+    workspace TEXT PRIMARY KEY,
+    last_seen TEXT NOT NULL           -- a UTC date, YYYY-MM-DD
+);
 CREATE TABLE IF NOT EXISTS pauses (
     kind   TEXT PRIMARY KEY,
     until  TEXT NOT NULL,
@@ -48,6 +56,7 @@ class Limits:
     max_pages: int = 10
     max_extra_urls: int = 2
     workspace_mb: int = 8             # a visitor's database file
+    retention_days: int = 30          # unused workspaces are deleted after this (7 at least)
 
     @classmethod
     def from_environment(cls, environment=os.environ) -> "Limits":
@@ -58,6 +67,8 @@ class Limits:
                 continue
             try:
                 values[item.name] = max(0, min(int(raw), 10 * item.default))
+                if item.name == "retention_days":
+                    values[item.name] = max(7, values[item.name])
             except ValueError:
                 pass
         return cls(**values)
@@ -172,6 +183,47 @@ class Quota:
                     "INSERT INTO pauses (kind, until, reason) VALUES ('gemini', ?, ?) "
                     "ON CONFLICT(kind) DO UPDATE SET until = excluded.until, "
                     "reason = excluded.reason", (_iso(until), reason))
+        finally:
+            connection.close()
+
+    def touch(self, workspace: str, now: datetime | None = None) -> bool:
+        """Record that a workspace was used today. True when the stored day changed
+        (at most one write per workspace per day)."""
+        today = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
+        connection = self._connect()
+        try:
+            with connection:
+                changed = connection.execute(
+                    "INSERT INTO activity (workspace, last_seen) VALUES (?, ?) "
+                    "ON CONFLICT(workspace) DO UPDATE SET last_seen = excluded.last_seen "
+                    "WHERE last_seen < excluded.last_seen", (workspace, today)).rowcount
+        finally:
+            connection.close()
+        return changed > 0
+
+    def last_seen(self) -> dict[str, str]:
+        connection = self._connect()
+        try:
+            return dict(connection.execute("SELECT workspace, last_seen FROM activity"))
+        finally:
+            connection.close()
+
+    def prune_events(self, days: int = EVENT_DAYS, now: datetime | None = None) -> int:
+        """Delete usage events older than `days` (longer than any limit's window)."""
+        cutoff = _iso((now or datetime.now(timezone.utc)) - timedelta(days=days))
+        connection = self._connect()
+        try:
+            with connection:
+                return connection.execute("DELETE FROM events WHERE at < ?",
+                                          (cutoff,)).rowcount
+        finally:
+            connection.close()
+
+    def forget(self, workspace: str) -> None:
+        connection = self._connect()
+        try:
+            with connection:
+                connection.execute("DELETE FROM activity WHERE workspace = ?", (workspace,))
         finally:
             connection.close()
 

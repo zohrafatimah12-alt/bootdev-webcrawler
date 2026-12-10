@@ -256,3 +256,10 @@ public AI analysis under shared limits (`web/workspaces.py`, `web/quota.py`),
 plus `/guide` and `/privacy`. Turso stores named files ("w-...", "control");
 the user's research is not uploaded. Tested locally with a fake Turso and local
 test websites; no real Turso, Render or Gemini use.
+
+Retention (approved 2026-12-10, not committed yet): visitor workspaces unused
+for 30 days are deleted locally and in Turso (checked ten minutes after start,
+then every six hours); Turso keeps the newest 3 copies of each file; usage
+events are deleted after 40 days. Also fixed: shutdown `flush` could return
+before a save already under way had finished. README rewritten for the public
+version (no screenshots yet).

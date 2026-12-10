@@ -16,7 +16,9 @@ from datetime import datetime, timedelta, timezone
 
 from bizlens.analysis.provider import QuotaExceededError
 from bizlens.safety import SafetyPolicy
-from bizlens.web.app import PERSIST_KEY
+import os
+
+from bizlens.web.app import PERSIST_KEY, QUOTA_KEY, WORKSPACES_KEY, run_retention
 from bizlens.web.public import OWNER_COOKIE, PublicConfig, RateLimiter
 from bizlens.web.quota import Limits, Quota
 from bizlens.web.workspaces import Workspaces
@@ -262,7 +264,8 @@ class TestPublicHelpers(unittest.TestCase):
         value = config.session_value()
         self.assertTrue(config.session_valid(value))
         self.assertTrue(public_config().session_valid(value))          # same secret
-        self.assertFalse(config.session_valid(value[:-1] + "0"))
+        tampered = value[:-1] + ("1" if value[-1] == "0" else "0")
+        self.assertFalse(config.session_valid(tampered))
         self.assertFalse(config.session_valid(value, now=time.time() + 13 * 3600))
         other = PublicConfig(HOST, CODE + "!", SECRET.encode(), Limits())
         self.assertFalse(other.session_valid(value))                   # code changed
@@ -340,10 +343,11 @@ class PublicCase(WebCase):
     """A public site with a fake Turso, a refusing-free fake Gemini and local sites."""
 
     limits = {}
+    keep = 0                      # BIZLENS_SNAPSHOT_KEEP
 
     async def asyncSetUp(self):
         self.fake = FakeTurso()
-        self.store = make_store(self.fake)
+        self.store = make_store(self.fake, self.keep)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name) / "workspaces"
@@ -578,6 +582,199 @@ class TestPublicLimits(PublicCase):
         response = await self.analyze("b.test")
         self.assertEqual(response.status, 429)
         self.assertIn("paused", await response.text())
+
+
+class TestRetention(PublicCase):
+    """30-day workspace retention and the 3-copy limit in Turso."""
+
+    keep = 3
+
+    def workspace(self):
+        value = next(c.value for c in self.client.session.cookie_jar
+                     if c.key == "bizlens_workspace")
+        return value.split(".", 1)[0]
+
+    def copies(self, name):
+        return [row[0] for row in self.fake.database.execute(
+            "SELECT id FROM bizlens_files WHERE name = ? ORDER BY id", (name,))]
+
+    def make_old(self, workspace, days):
+        """Pretend a workspace was last used `days` days ago, everywhere."""
+        moment = datetime.now(timezone.utc) - timedelta(days=days)
+        connection = sqlite3.connect(self.app[QUOTA_KEY].path)
+        with connection:
+            connection.execute("UPDATE activity SET last_seen = ? WHERE workspace = ?",
+                               (moment.strftime("%Y-%m-%d"), workspace))
+        connection.close()
+        path = self.app[WORKSPACES_KEY].path(workspace)
+        os.utime(path, (moment.timestamp(), moment.timestamp()))
+        self.fake.database.execute("UPDATE bizlens_files SET created_at = ? WHERE name = ?",
+                                   (moment.isoformat(timespec="seconds"), f"w-{workspace}"))
+        self.app[WORKSPACES_KEY].used_on.pop(workspace, None)   # a new process
+
+    async def two_visitors(self):
+        await self.collect("a.test")
+        old = self.workspace()
+        self.visitor("second")
+        await self.collect("b.test")
+        recent = self.workspace()
+        await self.app[PERSIST_KEY].flush()
+        return old, recent
+
+    async def test_activity_is_recorded_once_a_day(self):
+        await self.collect("a.test")
+        workspace = self.workspace()
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        self.assertEqual(self.app[QUOTA_KEY].last_seen(), {workspace: today})
+        self.assertFalse(self.app[QUOTA_KEY].touch(workspace))      # no second write
+        self.visitor("no-research")
+        await self.get("/research")                                 # reading only
+        self.assertEqual(list(self.app[QUOTA_KEY].last_seen()), [workspace])
+
+    async def test_unused_workspaces_are_deleted_after_30_days_and_nothing_else(self):
+        before = Path(self.path).read_bytes()
+        old, recent = await self.two_visitors()
+        self.make_old(old, 31)
+        self.make_old(recent, 29)
+        self.assertEqual(await run_retention(self.app), [old])
+        spaces = self.app[WORKSPACES_KEY]
+        self.assertFalse(spaces.path(old).exists())
+        self.assertEqual(self.copies(f"w-{old}"), [])
+        self.assertTrue(spaces.path(recent).exists())
+        self.assertTrue(self.copies(f"w-{recent}"))
+        self.assertTrue(self.app[QUOTA_KEY].path.exists())
+        self.assertTrue(spaces.template.exists())
+        self.assertNotIn(old, self.app[QUOTA_KEY].last_seen())
+        await self.app[PERSIST_KEY].flush()
+        self.assertTrue(self.copies("control"))                      # shared limits kept
+        self.assertEqual(Path(self.path).read_bytes(), before)      # owner database
+        self.assertIn("b.test", await self.get("/research"))       # second visitor
+        self.visitor("first")
+        self.assertNotIn("a.test", await self.get("/research"))    # deleted: empty
+
+    async def test_a_returning_visitor_is_never_deleted(self):
+        old, _ = await self.two_visitors()
+        self.make_old(old, 40)
+        self.visitor("first")
+        self.assertIn("a.test", await self.get("/research"))       # back today
+        self.assertEqual(await run_retention(self.app), [])
+        self.assertTrue(self.app[WORKSPACES_KEY].path(old).exists())
+
+    async def test_running_jobs_and_unsaved_changes_are_kept(self):
+        old, _ = await self.two_visitors()
+        self.make_old(old, 40)
+        spaces = self.app[WORKSPACES_KEY]
+        self.assertEqual(await spaces.cleanup(self.app[QUOTA_KEY], 30,
+                                              keep=frozenset({old})), [])
+        with mock.patch.object(self.app[PERSIST_KEY], "pending",
+                               return_value={f"w-{old}"}):
+            self.assertEqual(await run_retention(self.app), [])
+        self.assertTrue(spaces.path(old).exists())
+
+    async def test_old_usage_events_are_deleted_and_the_month_is_kept(self):
+        quota = self.app[QUOTA_KEY]
+        now = datetime.now(timezone.utc)
+        quota.record("gemini", "w", "v", now=now - timedelta(days=41))
+        quota.record("gemini", "w", "v", now=now - timedelta(days=30))
+        self.assertEqual(quota.prune_events(now=now), 1)
+        self.assertEqual(quota.prune_events(now=now), 0)
+        await run_retention(self.app)
+        self.assertIn("deleted automatically", await self.get("/privacy"))
+        self.assertIn("30 days", await self.get("/privacy"))
+
+    async def test_retention_is_never_shorter_than_seven_days(self):
+        old, _ = await self.two_visitors()
+        self.make_old(old, 5)
+        self.assertEqual(await self.app[WORKSPACES_KEY].cleanup(self.app[QUOTA_KEY], 1), [])
+        limits = Limits.from_environment({"BIZLENS_LIMIT_RETENTION_DAYS": "0"})
+        self.assertEqual(limits.retention_days, 7)
+        self.assertEqual(Limits().retention_days, 30)
+
+    async def test_paused_saving_stops_retention(self):
+        old, _ = await self.two_visitors()
+        self.make_old(old, 40)
+        self.store.paused = "Turso limit reached."
+        self.assertEqual(await run_retention(self.app), [])
+        self.assertTrue(self.app[WORKSPACES_KEY].path(old).exists())
+        self.assertTrue(self.copies(f"w-{old}"))
+
+    async def test_only_three_copies_of_each_workspace_are_kept(self):
+        await self.collect("a.test")
+        workspace = self.workspace()
+        for name in ("Rival One", "Rival Two", "Rival Three", "Rival Four"):
+            await self.app[PERSIST_KEY].flush()
+            response = await self.post("/c/a.test/competitors", {"name": name})
+            self.assertLess(response.status, 400)
+        await self.app[PERSIST_KEY].flush()
+        copies = self.copies(f"w-{workspace}")
+        self.assertEqual(len(copies), 3)
+        chunks = {row[0] for row in self.fake.database.execute(
+            "SELECT DISTINCT file_id FROM bizlens_file_chunks")}
+        self.assertTrue(set(copies) <= chunks)
+        self.assertFalse(chunks - {row[0] for row in self.fake.database.execute(
+            "SELECT id FROM bizlens_files")})                       # no orphan chunks
+        cookies = {c.key: c.value for c in self.client.session.cookie_jar}
+        shutil.rmtree(self.root)                                     # restart
+        self.store = make_store(self.fake, keep=3)
+        await self.start()
+        self.client.session.cookie_jar.update_cookies(cookies)
+        self.assertIn("Rival Four", await self.get("/c/a.test/competitors"))
+
+
+class TestRetentionSafety(unittest.TestCase):
+
+    def test_flush_waits_for_a_save_already_under_way(self):
+        from bizlens.web.persist import Persister
+
+        class SlowStore:
+            paused = ""
+            saved = []
+
+            def save(self, path, name):
+                time.sleep(0.2)
+                self.saved.append(name)
+                return "saved"
+
+        async def scenario():
+            persister = Persister(SlowStore(), delay=0)
+            persister.schedule("w-x", "x.db")
+            await asyncio.sleep(0.05)              # the save has started
+            await persister.flush()
+            return list(persister.store.saved)     # copied when flush returns
+        self.assertEqual(asyncio.run(scenario()), ["w-x"])
+
+    def test_only_workspace_copies_can_be_deleted(self):
+        fake = FakeTurso()
+        store = make_store(fake, keep=3)
+        with tempfile.TemporaryDirectory() as folder:
+            local = Path(folder) / "x.db"
+            db.connect(local).close()
+            for name in ("main", "control"):
+                store.restore(Path(folder) / f"{name}-r.db", name)
+                store.save(local, name)
+            for name in ("main", "control", "w-short", "w-../../etc/passwd-aaaaaaaa",
+                         "x-AAAAAAAAAAAAAAAAAAAAAA", ""):
+                with self.subTest(name=name), self.assertRaises(turso.TursoError):
+                    store.delete_file(name)
+            self.assertEqual(fake.database.execute(
+                "SELECT count(*) FROM bizlens_files").fetchone()[0], 2)
+
+    def test_cleanup_ignores_files_that_are_not_workspaces(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            spaces = Workspaces(root, b"k" * 32)
+            quota = Quota(root / "control.db", Limits())
+            old = time.time() - 90 * 86400
+            for name in ("bizlens.db", "w-short.db", "notes.txt", "control.db"):
+                if name != "control.db":
+                    (root / name).write_bytes(b"keep")
+                os.utime(root / name, (old, old))
+            os.utime(spaces.template, (old, old))
+            deleted = asyncio.run(spaces.cleanup(quota, 30))
+            self.assertEqual(deleted, [])
+            for name in ("bizlens.db", "control.db", "w-short.db", "notes.txt",
+                         "empty-template.db"):
+                self.assertTrue((root / name).exists(), name)
 
 
 class TestEmptyTursoStart(unittest.TestCase):

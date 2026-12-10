@@ -19,7 +19,9 @@ Data safety:
   the newest snapshot.
 - Saving refuses if someone else saved a newer snapshot since this copy was
   restored.
-- Snapshots are never deleted unless BIZLENS_SNAPSHOT_KEEP is set.
+- Snapshots are never deleted unless BIZLENS_SNAPSHOT_KEEP is set, except that
+  public-mode retention deletes every copy of an unused visitor workspace
+  (`delete_file` accepts only workspace names).
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ import base64
 import hashlib
 import logging
 import os
+import re
 import sqlite3
 import tempfile
 import threading
@@ -48,6 +51,8 @@ MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024    # uncompressed database size
 MONTHLY_WRITE_BUDGET = 100_000
 STORAGE_BUDGET_BYTES = 500 * 1024 * 1024
 TIMEOUT = (10, 60)
+# Visitor workspace names; the only files the retention policy may delete.
+WORKSPACE_NAME = re.compile(r"^w-[A-Za-z0-9_-]{22}$")
 
 SCHEMA = (
     # One row per saved copy of a named database file.
@@ -364,6 +369,38 @@ class SnapshotStore:
             if self.client.settings.keep:
                 self._prune(name, self.client.settings.keep)
             return f"Saved snapshot {new_id} ({len(packed):,} bytes compressed)."
+
+    def files(self, prefix: str) -> dict[str, str]:
+        """Each file name starting with `prefix` and the time of its newest copy."""
+        self._setup()
+        rows = self.client.run([(
+            "SELECT name, max(created_at) FROM bizlens_files WHERE substr(name, 1, ?) = ? "
+            "GROUP BY name", (len(prefix), prefix))])[0]
+        return {name: created for name, created in rows}
+
+    def delete_file(self, name: str) -> int:
+        """Delete every copy of one visitor workspace (retention policy only)."""
+        if not WORKSPACE_NAME.match(name):
+            raise TursoError("Only visitor workspace copies can be deleted.")
+        with self._lock:
+            if self.paused:
+                raise TursoError(self.paused)
+            self._setup()
+            ids = [row[0] for row in self.client.run([(
+                "SELECT id FROM bizlens_files WHERE name = ?", (name,))])[0]]
+            for snapshot_id in ids:
+                self.client.run([
+                    ("DELETE FROM bizlens_file_chunks WHERE file_id = ?", (snapshot_id,)),
+                    ("DELETE FROM bizlens_files WHERE id = ?", (snapshot_id,))])
+            if ids:
+                rows = 2 * len(ids) + 1
+                self.client.run([(
+                    "INSERT INTO bizlens_usage (month, rows_written) VALUES (?, ?) "
+                    "ON CONFLICT(month) DO UPDATE SET rows_written = rows_written + ?",
+                    (_month(), rows, rows))])
+            self.base_ids[name] = 0            # known to have no copy now
+            self.last_sha.pop(name, None)
+            return len(ids)
 
     def _prune(self, name: str, keep: int) -> None:
         """Only when BIZLENS_SNAPSHOT_KEEP is set: drop this file's oldest copies."""

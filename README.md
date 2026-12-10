@@ -1,103 +1,240 @@
-# Python Web Crawler
+# BizLens AI
 
-A concurrent web crawler built with Python as part of the Boot.dev learning curriculum.
+Evidence-backed company research from a public website. Enter a company's web
+address; BizLens collects its public pages and, only when you confirm, asks an AI
+model to draft a business report. Every statement stays linked to the exact
+quote it came from, and only you can mark a statement verified.
+
+BizLens is built on top of a Python web crawler I wrote for the Boot.dev course.
+The original crawler still works as before (see [The original crawler](#the-original-crawler)).
+
+> A matching quote shows what a page said, not that it is true. BizLens is a
+> research aid, not a source of verified facts or investment advice.
 
 ## Features
 
-- Extracts headings and first paragraphs from web pages.
-- Collects outgoing links and image URLs.
-- Normalizes URLs to avoid duplicate crawling.
-- Crawls pages recursively within the same domain.
-- Uses asyncio and aiohttp for concurrent requests.
-- Uses a semaphore to control concurrency.
-- Uses a maximum page limit to prevent excessive crawling.
-- Exports extracted page data into a sorted JSON report.
+- **Safe website collection:** follows `robots.txt`, identifies itself as
+  `BizLensBot`, checks every address and redirect, never gets around bot
+  protection, and limits page count and size.
+- **Company report:** overview, products and prices, business model, SWOT and
+  business insights.
+- **Evidence for every statement:**
+  - Each statement carries its source page, access date and an excerpt.
+  - Python confirms the excerpt appears in the stored page text; otherwise the
+    statement is shown as *Not verified*.
+  - Weaknesses, opportunities, threats and risks are always labelled hypotheses.
+- **Your review:** you verify or reject each statement, and your decisions are
+  kept with their history.
+- **Competitors:** competitors come from you, or from comparison wording quoted
+  in the collected pages. They stay hypotheses until you confirm them.
+- **Comparison:** compare up to four companies side by side, with no scores or
+  rankings.
+- **History and exports:** saved research versions, an evidence library, charts
+  with table views, and HTML or printable PDF, JSON and CSV exports.
+- **Honest gaps:** missing information reads *Not found* or *Not analyzed yet*,
+  never zero or invented values.
 
-## Technologies
+## Screenshots
 
-- Python
-- asyncio
-- aiohttp
-- BeautifulSoup
-- Requests
-- JSON
+No screenshots are in the repository yet.
+<!-- Add real screenshots under docs/screenshots/ and link them here. -->
 
-## Setup
+## How it works
 
-Clone the repository:
-
-```bash
-git clone YOUR_REPOSITORY_URL
-cd webcrawler
+```text
+URL -> safe collector -> page text and page types -> SQLite
+    -> one AI request (previewed and confirmed) -> evidence checks in Python
+    -> your review -> reports, comparisons, charts and exports
 ```
 
-Create a virtual environment and install dependencies:
+| Part | Technology |
+|---|---|
+| Web app | Python 3.13, aiohttp, Jinja2 (server-rendered, plain CSS and JavaScript) |
+| Storage | SQLite; optional Turso copies for hosting |
+| Data and charts | Pandas, NumPy, Plotly |
+| AI | Google Gemini API **free tier** (no paid models, no retries, no tools) |
+| Tests | `unittest`; no network access, AI and Turso are faked |
+
+## Run it on your computer
+
+You need [uv](https://docs.astral.sh/uv/) and Python 3.13.
 
 ```bash
 uv sync
 ```
 
-## Usage
-
 ```bash
-uv run main.py URL max_concurrency max_pages
+uv run -m bizlens.web.app
 ```
 
-Example:
+Open http://127.0.0.1:8000. Local mode listens only on your computer and
+has no login, so do not expose it to a network.
+
+You can collect websites and browse without an AI key. To run AI analysis:
+
+1. Create a free Gemini API key in Google AI Studio, in a project **without
+   billing**.
+2. Copy `.env.example` to `.env` (ignored by Git) and set `GEMINI_API_KEY`.
+3. Set `GEMINI_FREE_TIER_CONFIRMED=yes` only after confirming billing is off for
+   that project.
+
+Never commit `.env` or paste the key anywhere else.
+
+Run the tests (any outside network connection is refused):
+
+```bash
+uv run python -m tests.run_offline
+```
+
+```bash
+uv run -m unittest test_crawl
+```
+
+More detail: [user guide](docs/USER_GUIDE.md), [operations](docs/OPERATIONS.md),
+[project status and limitations](PROJECT_STATUS.md).
+
+## Public visitor workflow
+
+The hosted version needs no account:
+
+1. **Add a company.** Enter its website. BizLens collects up to 10 pages,
+   following `robots.txt`.
+2. **Preview the AI request.** You see the exact text that would be sent.
+3. **Confirm and send.** Tick that you are 18 or older and not in the EEA,
+   Switzerland or the UK, then send one request.
+4. **Read and review.** Check each statement against its quote, then verify or
+   reject it.
+5. **Compare and export.** Add a second company, compare the two, and download
+   reports.
+
+The in-app guide at `/guide` walks through these steps. It includes a clearly
+labelled fictional sample, which is never stored or used as real analysis.
+
+**Shared limits** keep the site free and fair. The owner can change them.
+
+| What | Default |
+|---|---|
+| AI requests | 3 per visitor per day; 20 per day and 300 per month for the whole site |
+| After Google reports its quota is used up | AI pauses for everyone for 60 minutes; no retries, no paid fallback |
+| Collections | 10 pages each; 3 per visitor per hour, 10 per day; one website at most 3 times a day |
+| Jobs | one collection or analysis at a time for the whole site |
+| Workspace size | 8 MB |
+
+## Privacy, data retention and Gemini
+
+These points apply to the hosted version.
+
+- **Private workspaces:**
+  - Each browser gets a random workspace id in a signed, HttpOnly cookie.
+  - Its research is kept in its own database file, which other visitors cannot
+    open.
+  - There is no account, so clearing cookies or switching browsers loses access.
+- **What is stored:** the public page text you collected, your research and
+  decisions, and usage counts for limits. Usage counts hold your workspace id,
+  the website's domain and a keyed hash of your internet address, never the
+  address itself.
+- **Retention:**
+  - A workspace not used for 30 days is deleted automatically, with all its
+    backup copies.
+  - The backup service keeps at most the 3 newest copies of each workspace.
+  - Usage counts are deleted after 40 days.
+- **Owner access:** the site owner can technically access stored files on the
+  server and in Turso, but the site has no screen for browsing visitors'
+  research.
+- **Gemini free tier:**
+  - The previewed page text is sent to Google only after you confirm.
+  - Google may use free-tier content to improve its products, and people may
+    review it.
+  - Contact details are filtered first, but some names may remain.
+  - Google's terms require users to be 18 or older and do not allow free-tier
+    apps for people in the EEA, Switzerland or the UK. The site asks visitors to
+    confirm this. It cannot check it.
+- **Other services:** fonts load from Google Fonts, the site runs on Render and
+  backups are stored in Turso.
+
+The full notice is at `/privacy` in the app.
+
+## Free-tier hosting limitations
+
+The hosted version is built to cost nothing and to stop rather than incur
+charges.
+
+- **Render Free:**
+  - The service sleeps after 15 idle minutes, and the first visit then takes
+    about a minute.
+  - It has 512 MB of memory and its disk is wiped on every restart.
+- **Turso Free:**
+  - Workspaces and limits are saved there as verified, compressed copies and
+    restored after a restart.
+  - BizLens stops saving at its own budgets, far below the free limits, or when
+    Turso refuses. The site then stays readable but refuses changes.
+  - Overages must stay off.
+  - Turso archives free databases after 10 days without use.
+- **Gemini free tier:** the limits are set per Google project and can change.
+  When they run out, analysis stops until the next day.
+- **Pages that need JavaScript** are not read, and some websites refuse automated
+  visitors. BizLens says so instead of getting around it.
+- **Owner database:** the owner's local research database is never uploaded or
+  opened by the hosted version, which starts with an empty Turso database.
+
+## Deploy (Render Free and Turso Free)
+
+No billing card is needed for either service. Check each provider's current
+free-plan terms first.
+
+1. **Turso:**
+   - Create a Free database and a database token.
+   - Confirm overages are **off**.
+   - With `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` set in your shell, run
+     `uv run -m bizlens.dbtool turso-status`. It only creates empty tables.
+2. **Gemini:**
+   - Create a key in a Google AI Studio project without billing.
+   - Note the requests-per-day limit AI Studio shows for it.
+3. **Render:** create a Free web service from this repository. `render.yaml`
+   sets the build, the start command, region and non-secret settings.
+4. **Secrets:** enter these in Render's dashboard, never in Git:
+
+   | Setting | Value |
+   |---|---|
+   | `BIZLENS_PUBLIC_HOST` | your `*.onrender.com` host name |
+   | `BIZLENS_OWNER_CODE` | 24+ random characters, for the owner's Settings page |
+   | `BIZLENS_SECRET_KEY` | 32+ different random characters; changing it later disconnects every visitor |
+   | `GEMINI_API_KEY`, `GEMINI_FREE_TIER_CONFIRMED` | your key, and `yes` once billing is confirmed off |
+   | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `TURSO_FREE_PLAN_CONFIRMED` | your Turso database, token, and `yes` |
+   | `BIZLENS_LIMIT_GEMINI_PER_DAY` | optional; set it below your AI Studio daily limit |
+
+5. **Deploy, then check:**
+   - `/healthz` responds.
+   - Two browsers each research a company and cannot see each other's work.
+   - Comparison and exports work, and limits refuse politely.
+   - Research is still there after a manual restart.
+
+All settings and limits are described in
+[docs/OPERATIONS.md](docs/OPERATIONS.md#public-mode-bizlens_public_host-set).
+
+## The original crawler
+
+A concurrent crawler from the Boot.dev curriculum, kept unchanged in `crawl.py`,
+`main.py` and `json_report.py`. It uses asyncio, aiohttp, a semaphore to limit
+concurrency, URL normalization and a page limit, and writes a sorted
+`report.json` with each page's heading, first paragraph, links and images.
 
 ```bash
 uv run main.py https://learnwebscraping.dev/practice/ecommerce/ 3 20
 ```
 
-The crawler generates a `report.json` file containing the extracted page data.
-
-## Run tests
-
 ```bash
-uv run -m unittest -v
+uv run -m unittest test_crawl
 ```
 
-## Learning Outcomes
-
-This project helped me practise Python, web scraping, recursion, asynchronous programming, concurrency, HTTP requests, URL handling, and JSON file generation.
-
-## BizLens AI
-
-A local company research app built on this crawler. It collects a public
-website and, only when you confirm, uses the Gemini API free tier to draft a
-report. Each statement stays linked to quotes from the collected pages, and only
-you can mark one verified. The automatic checks cannot prove a statement is true.
-The command-line crawler above works as before.
-
-```bash
-uv sync
-uv run -m bizlens.web.app --port 8765
-```
-
-Open http://127.0.0.1:8765.
-
-- Multi-company workspace, saved research versions and version comparison
-- Overview, products, business model, SWOT, insights and competitors
-- Comparison of up to four companies, without scores or rankings
-- Evidence library, review history, charts with table views
-- Printable/PDF, HTML, JSON and CSV reports
-
-Guides: [user guide](docs/USER_GUIDE.md) (workflow, labels, testing each
-feature, Gemini limits) and [operations](docs/OPERATIONS.md) (installation,
-configuration, backup and restore, testing, deployment preparation). Status and
-known limitations: [PROJECT_STATUS.md](PROJECT_STATUS.md). Architecture and
-development rules: [CLAUDE.md](CLAUDE.md).
-
-**Local use only:** there is no login. Do not expose the app to a network.
-
-Tests: `uv run python -m tests.run_offline`.
+## Credits
 
 The visual direction is informed by concepts on Dribbble by
+[tubik](https://dribbble.com/shots/26818093-Data-Visualization-Website-Interactive-Navigation)
+and [Imran Hossen](https://dribbble.com/shots/27701680-AI-Agent-Website), with
+earlier references by
 [QClay](https://dribbble.com/shots/26366960-Data-Analytics-Website),
 [Eloqwnt](https://dribbble.com/shots/27815098-Resona-Synthetic-Customers-Lab),
-[SuperDesign](https://dribbble.com/shots/27011214-AI-Data-Science-Consulting-Website),
-[tubik](https://dribbble.com/shots/26822043-Data-Visualization-Website-Interactive-Fragments-Page)
-([navigation](https://dribbble.com/shots/26818093-Data-Visualization-Website-Interactive-Navigation))
-and
-[Kyryll Kreitser](https://dribbble.com/shots/27911292-AI-Website-Hero-Pennaweir).
-Artwork and code are original.
+[SuperDesign](https://dribbble.com/shots/27011214-AI-Data-Science-Consulting-Website)
+and [Kyryll Kreitser](https://dribbble.com/shots/27911292-AI-Website-Hero-Pennaweir).
+All artwork and code are original.
