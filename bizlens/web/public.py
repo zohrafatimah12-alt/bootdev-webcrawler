@@ -6,6 +6,14 @@ Off unless BIZLENS_PUBLIC_HOST is set. Then:
   analyze with AI, compare, review and export within shared limits (web/quota.py);
 - only the owner, signed in with BIZLENS_OWNER_CODE, can open Settings and see
   usage. The owner cannot open visitors' workspaces through the site.
+
+Behind a proxy (BIZLENS_PROXY_SECRET set; the Vercel front end):
+- every request except GET /healthz must carry the secret in X-BizLens-Proxy,
+  which the proxy sets (overwriting anything a visitor sends), so nobody can go
+  around the proxy's address and country headers by calling the backend;
+- the public host comes from X-Forwarded-Host, the visitor's address from the
+  first X-Forwarded-For entry (the proxy overwrites that header) and the
+  country from X-Vercel-IP-Country. These headers are ignored without the secret.
 """
 
 from __future__ import annotations
@@ -15,7 +23,7 @@ import hmac
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from aiohttp import web
 
@@ -35,6 +43,8 @@ class PublicConfig:
     owner_code: str
     secret: bytes
     limits: Limits
+    proxy_secret: str = ""                       # shared with the front-end proxy
+    backend_hosts: frozenset = field(default_factory=frozenset)
 
     @classmethod
     def from_environment(cls, environment=os.environ) -> "PublicConfig | None":
@@ -53,7 +63,31 @@ class PublicConfig:
             raise ValueError(f"Public mode needs BIZLENS_SECRET_KEY of at least "
                              f"{MIN_SECRET_LENGTH} characters, different from the owner code. "
                              "It keeps visitors' workspace cookies valid across restarts.")
-        return cls(host, code, secret.encode(), Limits.from_environment(environment))
+        proxy = environment.get("BIZLENS_PROXY_SECRET", "")
+        if proxy and (len(proxy) < MIN_SECRET_LENGTH or proxy in (code, secret)):
+            raise ValueError(f"BIZLENS_PROXY_SECRET needs at least {MIN_SECRET_LENGTH} "
+                             "characters and must differ from the other secrets.")
+        backend = {h.strip().lower() for h in (
+            environment.get("RENDER_EXTERNAL_HOSTNAME", ""),
+            environment.get("BIZLENS_BACKEND_HOST", "")) if h.strip()}
+        if proxy and not backend:
+            raise ValueError("Behind a proxy, set BIZLENS_BACKEND_HOST to this server's own "
+                             "host name (Render sets RENDER_EXTERNAL_HOSTNAME itself).")
+        if bad := [h for h in backend if not HOST_PATTERN.match(h)]:
+            raise ValueError(f"Not a host name: {bad[0]}")
+        return cls(host, code, secret.encode(), Limits.from_environment(environment),
+                   proxy, frozenset(backend))
+
+    def csrf_token(self) -> str:
+        """Stable across restarts (free hosts sleep), so open forms keep working."""
+        return hmac.new(self.secret, b"csrf", "sha256").hexdigest()
+
+    # ---- proxy -------------------------------------------------------------------
+
+    def proxied(self, request: web.Request) -> bool:
+        sent = request.headers.get("X-BizLens-Proxy", "")
+        return bool(self.proxy_secret) and hmac.compare_digest(
+            sent.encode(), self.proxy_secret.encode())
 
     # ---- owner session -------------------------------------------------------
 
@@ -98,14 +132,29 @@ class RateLimiter:
         return True
 
 
-def client_ip(request: web.Request) -> str:
-    """The address the hosting proxy saw (the last X-Forwarded-For entry).
+PROXIED_KEY = "bizlens_proxied"          # set on the request by the security check
 
-    Earlier entries can be written by the visitor, so they are ignored.
+
+def client_ip(request: web.Request) -> str:
+    """The visitor's address.
+
+    Through the verified proxy: the first X-Forwarded-For entry, which the proxy
+    writes itself. Otherwise the last entry (what the hosting platform saw);
+    earlier entries can be written by the visitor, so they are ignored.
     """
-    forwarded = request.headers.get("X-Forwarded-For", "")
-    last = forwarded.split(",")[-1].strip() if forwarded else ""
-    return last[:64] or (request.remote or "unknown")
+    entries = [e.strip() for e in request.headers.get("X-Forwarded-For", "").split(",")]
+    entries = [e for e in entries if e]
+    if not entries:
+        return request.remote or "unknown"
+    return (entries[0] if request.get(PROXIED_KEY) else entries[-1])[:64]
+
+
+def visitor_country(request: web.Request) -> str:
+    """Two-letter country from the verified proxy, or "" when unknown."""
+    if not request.get(PROXIED_KEY):
+        return ""
+    country = request.headers.get("X-Vercel-IP-Country", "").strip().upper()
+    return country if re.fullmatch(r"[A-Z]{2}", country) else ""
 
 
 def gemini_requests_last_day(connection) -> int:

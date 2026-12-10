@@ -38,8 +38,10 @@ from bizlens.web.public import (
     RateLimiter,
     client_ip,
     gemini_requests_last_day,
+    visitor_country,
 )
 from bizlens.web.quota import Quota
+from bizlens.web.regions import ai_allowed
 from bizlens.web import workspaces as workspace_cookies
 from bizlens.web.workspaces import Workspaces
 from bizlens.analysis import store as analysis_store
@@ -47,6 +49,7 @@ from bizlens.web.security import (
     CSRF_KEY,
     HOSTS_KEY,
     HTTPS_KEY,
+    PROXY_KEY,
     LOCAL_HOSTS,
     add_security_headers,
     new_token,
@@ -542,6 +545,16 @@ def build_preview(connection, run_id: int, step: str) -> dict:
             "characters": len(parts[0]) + len(parts[1])}
 
 
+def region_refusal(request) -> str:
+    """Public mode: Gemini's free tier only where Google offers it and never in
+    the EEA, Switzerland or the UK (Gemini API terms). Unknown places are refused."""
+    if request.app[PUBLIC_KEY] is None or ai_allowed(visitor_country(request)):
+        return ""
+    return ("AI analysis is only offered where Google's free Gemini service may be "
+            "used. It is not available in the EEA, Switzerland, the UK or where your "
+            "location is unknown. You can still collect, read, compare and export.")
+
+
 def already_analyzed(connection, run_id: int, step: str) -> bool:
     """A saved result for this collection and step exists (visitors re-send nothing)."""
     found = analysis_store.latest(connection, run_id, step)
@@ -589,6 +602,8 @@ async def analyze_preview(request):
     problems = readiness(settings)
     if problems and request.app[PUBLIC_KEY] is not None and not is_owner(request):
         problems = ["AI analysis is not available on this server right now."]
+    if not problems and (reason := region_refusal(request)):
+        problems = [reason]
     if preview and not problems:
         preview["nonce"] = issue_nonce(request, preview["hash"])
     return render(request, "analyze.html", report=context, section="analyze",
@@ -616,6 +631,9 @@ async def analyze_start(request):
             return message_page(request, "Confirmation needed",
                                 "Confirm that you are 18 or older and not in the EEA, "
                                 "Switzerland or the UK. Nothing was sent.", back=back)
+        if reason := region_refusal(request):
+            return message_page(request, "AI analysis is not available here",
+                                f"{reason} Nothing was sent.", 403, back)
         if problems := readiness(request.app[SETTINGS_KEY]()):
             if public and not is_owner(request):
                 problems = ["AI analysis is not available on this server right now."]
@@ -960,11 +978,13 @@ def create_app(
             log.info("limits: %s", snapshots.restore(control, "control"))
         app[QUOTA_KEY] = Quota(control, public.limits)
         app[HOSTS_KEY] = frozenset({public.host})
+        if public.proxy_secret:
+            app[PROXY_KEY] = public
         db_path = app[WORKSPACES_KEY].template      # never the owner's database
         app[PERSIST_KEY] = Persister(snapshots)
     else:
         app[PERSIST_KEY] = Persister(snapshots, db_path)
-    app[CSRF_KEY] = new_token()
+    app[CSRF_KEY] = public.csrf_token() if public is not None else new_token()
     app[DB_KEY] = str(db_path)
     app[TEMPLATES_KEY] = templates()
     app[SETTINGS_KEY] = settings_loader
@@ -1052,6 +1072,9 @@ def main() -> None:
         host, port = "0.0.0.0", int(environment.get("PORT", args.port))
         if snapshots is None:
             log.warning("Public mode without Turso: research is lost on every restart.")
+        if not public.proxy_secret:
+            log.warning("No BIZLENS_PROXY_SECRET: visitor countries are unknown, so AI "
+                        "analysis is refused for everyone.")
     if public is not None:
         root = Path(environment.get("BIZLENS_WORKSPACES", Path(args.db).parent / "workspaces"))
         if snapshots is not None and root.exists() and any(root.glob("*.db")):

@@ -263,3 +263,9 @@ then every six hours); Turso keeps the newest 3 copies of each file; usage
 events are deleted after 40 days. Also fixed: shutdown `flush` could return
 before a save already under way had finished. README rewritten for the public
 version (no screenshots yet).
+
+Deployment split (2026-12-10): Vercel serves static assets and forwards all
+other requests to the Render backend with a secret header (`frontend/`).
+The backend refuses requests without it, trusts forwarded host, address and
+country only with it, offers AI only in Gemini free-tier countries (fail
+closed), sends private pages uncached and keeps form tokens across restarts.

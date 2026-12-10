@@ -1,9 +1,13 @@
-# Render Blueprint for the BizLens AI public demo (Render Free: no card needed).
-# Secrets are marked sync: false, so Render asks for them in its dashboard.
-# They are never stored in this repository. See docs/OPERATIONS.md.
+# Render Blueprint for the BizLens AI backend (Render Free, no payment method).
+# Visitors reach it only through the Vercel front end (frontend/), which adds
+# BIZLENS_PROXY_SECRET to every request it forwards.
+#
+# Secrets: "generateValue" lets Render create a random value that nobody has to
+# type or paste; "sync: false" makes Render ask for the value in its dashboard.
+# None of them is stored in this repository. See docs/OPERATIONS.md.
 services:
   - type: web
-    name: bizlens-ai
+    name: bizlens-api
     runtime: python
     plan: free
     region: singapore
@@ -14,18 +18,47 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: "3.13"
-      - key: BIZLENS_DB
+      - key: BIZLENS_DB                 # never created in public mode
         value: data/bizlens.db
-      - key: BIZLENS_PUBLIC_HOST        # for example bizlens-ai.onrender.com
-        sync: false
-      - key: BIZLENS_OWNER_CODE         # at least 24 characters, only you know it
-        sync: false
-      - key: BIZLENS_SECRET_KEY         # 32+ random characters; keeps visitor cookies valid
-        sync: false
-      - key: BIZLENS_WORKSPACES
+      - key: BIZLENS_WORKSPACES         # temporary; copies live in Turso
         value: data/workspaces
-      - key: BIZLENS_SNAPSHOT_KEEP      # older copies of each workspace are deleted from Turso
+      - key: BIZLENS_PUBLIC_HOST        # the Vercel host name, e.g. bizlens-ai.vercel.app
+        sync: false
+      - key: BIZLENS_OWNER_CODE         # owner sign-in for Settings; read it in the dashboard
+        generateValue: true
+      - key: BIZLENS_SECRET_KEY         # signs visitor cookies; never change it casually
+        generateValue: true
+      - key: BIZLENS_PROXY_SECRET       # copy this value into the Vercel project
+        generateValue: true
+      - key: BIZLENS_SNAPSHOT_KEEP      # Turso keeps the newest 3 copies of each file
         value: "3"
+      # Shared limits (the defaults, written out so production is explicit).
+      - key: BIZLENS_LIMIT_GEMINI_PER_DAY        # keep below the AI Studio daily limit
+        value: "20"
+      - key: BIZLENS_LIMIT_GEMINI_PER_MONTH
+        value: "300"
+      - key: BIZLENS_LIMIT_GEMINI_PER_VISITOR_DAY
+        value: "3"
+      - key: BIZLENS_LIMIT_AI_PAUSE_MINUTES
+        value: "60"
+      - key: BIZLENS_LIMIT_COLLECT_PER_VISITOR_HOUR
+        value: "3"
+      - key: BIZLENS_LIMIT_COLLECT_PER_VISITOR_DAY
+        value: "10"
+      - key: BIZLENS_LIMIT_COLLECT_PER_HOUR
+        value: "10"
+      - key: BIZLENS_LIMIT_COLLECT_PER_DAY
+        value: "60"
+      - key: BIZLENS_LIMIT_COLLECT_PER_DOMAIN_DAY
+        value: "3"
+      - key: BIZLENS_LIMIT_MAX_PAGES
+        value: "10"
+      - key: BIZLENS_LIMIT_MAX_EXTRA_URLS
+        value: "2"
+      - key: BIZLENS_LIMIT_WORKSPACE_MB
+        value: "8"
+      - key: BIZLENS_LIMIT_RETENTION_DAYS
+        value: "30"
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_FREE_TIER_CONFIRMED # yes only if billing is off for the key's project

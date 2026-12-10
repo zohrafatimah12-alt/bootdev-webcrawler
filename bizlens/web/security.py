@@ -16,6 +16,9 @@ CSRF_KEY = web.AppKey("csrf_token", str)
 # Public mode replaces the local names with its one public host name.
 HOSTS_KEY = web.AppKey("allowed_hosts", frozenset)
 HTTPS_KEY = web.AppKey("https_only", bool)
+# Public mode behind a proxy: a PublicConfig whose proxy_secret is set.
+PROXY_KEY = web.AppKey("proxy", object)
+PROXIED = "bizlens_proxied"
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; "
@@ -32,16 +35,28 @@ def new_token() -> str:
 
 @web.middleware
 async def protect(request: web.Request, handler):
-    try:
-        host = urlsplit(f"//{request.host}").hostname
-    except ValueError:
-        host = None
+    health = request.path == "/healthz" and request.method == "GET"
+    public_host = request.host
+    proxy = request.app.get(PROXY_KEY)
+    if proxy is not None:
+        # Behind the front-end proxy: only requests carrying its secret, sent to
+        # this server's own name, for the public name.
+        if not proxy.proxied(request):
+            if health:
+                return await handler(request)
+            raise web.HTTPForbidden(text="Use the public BizLens website.")
+        request[PROXIED] = True
+        backend = _hostname(request.host)
+        if backend not in proxy.backend_hosts:
+            raise web.HTTPForbidden(text="BizLens does not answer on this host name.")
+        public_host = request.headers.get("X-Forwarded-Host", "").split(",")[0].strip()
+    host = _hostname(public_host)
     allowed = request.app.get(HOSTS_KEY, LOCAL_HOSTS)
-    if host not in allowed and not (request.path == "/healthz" and request.method == "GET"):
+    if host not in allowed and not health:
         raise web.HTTPForbidden(text="BizLens does not answer on this host name.")
     if request.method not in ("GET", "HEAD"):
         origin = request.headers.get("Origin")
-        if origin and urlsplit(origin).netloc != request.host:
+        if origin and urlsplit(origin).netloc != public_host:
             raise web.HTTPForbidden(text="Cross-site request refused.")
         if request.headers.get("Sec-Fetch-Site") not in (None, "same-origin", "none"):
             raise web.HTTPForbidden(text="Cross-site request refused.")
@@ -51,6 +66,13 @@ async def protect(request: web.Request, handler):
                 sent.encode(), request.app[CSRF_KEY].encode()):
             raise web.HTTPForbidden(text="This form expired. Reload the page and try again.")
     return await handler(request)
+
+
+def _hostname(value: str):
+    try:
+        return urlsplit(f"//{value}").hostname
+    except ValueError:
+        return None
 
 
 async def add_security_headers(request: web.Request, response: web.StreamResponse) -> None:
@@ -63,6 +85,11 @@ async def add_security_headers(request: web.Request, response: web.StreamRespons
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
     # Always revalidate so changes show up on refresh.
+    if request.app.get(HOSTS_KEY, LOCAL_HOSTS) is not LOCAL_HOSTS and \
+            not request.path.startswith(("/static/", "/vendor/")):
+        # Public pages are private to one visitor: no shared cache may keep them.
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Vary"] = "Cookie"
     response.headers.setdefault("Cache-Control", "no-cache")
     if request.app.get(HTTPS_KEY):
         response.headers["Strict-Transport-Security"] = "max-age=31536000"

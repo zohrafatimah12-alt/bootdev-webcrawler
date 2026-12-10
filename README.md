@@ -47,9 +47,27 @@ URL -> safe collector -> page text and page types -> SQLite
     -> your review -> reports, comparisons, charts and exports
 ```
 
+Hosted architecture:
+
+```text
+Browser ──HTTPS──> Vercel (frontend/)
+                   ├─ landing page, CSS, JavaScript, images: served by Vercel
+                   └─ every other path: forwarded to Render, with a secret
+                      x-bizlens-proxy header, visitor address and country
+Render (Python, aiohttp) ── refuses requests without the secret
+   ├─ server-rendered pages and JSON job status
+   ├─ collector, Gemini requests (free tier), evidence checks
+   ├─ one SQLite file per visitor workspace + control.db (limits)
+   └─ copies of each file ──> Turso (restored after restarts)
+```
+
+The browser only talks to the Vercel address, so the workspace cookie is a
+normal first-party cookie and no cross-site requests or CORS are involved.
+
 | Part | Technology |
 |---|---|
 | Web app | Python 3.13, aiohttp, Jinja2 (server-rendered, plain CSS and JavaScript) |
+| Front end hosting | Vercel (static assets and a forwarding proxy, `frontend/`) |
 | Storage | SQLite; optional Turso copies for hosting |
 | Data and charts | Pandas, NumPy, Plotly |
 | AI | Google Gemini API **free tier** (no paid models, no retries, no tools) |
@@ -101,7 +119,9 @@ The hosted version needs no account:
    following `robots.txt`.
 2. **Preview the AI request.** You see the exact text that would be sent.
 3. **Confirm and send.** Tick that you are 18 or older and not in the EEA,
-   Switzerland or the UK, then send one request.
+   Switzerland or the UK, then send one request. AI is also refused when
+   Vercel's country estimate is in those places, where Google does not offer
+   Gemini, or unknown.
 4. **Read and review.** Check each statement against its quote, then verify or
    reject it.
 5. **Compare and export.** Add a second company, compare the two, and download
@@ -149,8 +169,9 @@ These points apply to the hosted version.
   - Google's terms require users to be 18 or older and do not allow free-tier
     apps for people in the EEA, Switzerland or the UK. The site asks visitors to
     confirm this. It cannot check it.
-- **Other services:** fonts load from Google Fonts, the site runs on Render and
-  backups are stored in Turso.
+- **Other services:** fonts load from Google Fonts, Vercel serves the site and
+  estimates the visitor's country (used only for the AI check, not stored), the
+  server runs on Render and backups are stored in Turso.
 
 The full notice is at `/privacy` in the app.
 
@@ -159,6 +180,8 @@ The full notice is at `/privacy` in the app.
 The hosted version is built to cost nothing and to stop rather than incur
 charges.
 
+- **Vercel Hobby:** free with usage caps; a Hobby account that exceeds them can
+  be paused rather than charged. Forwarded requests time out after 120 seconds.
 - **Render Free:**
   - The service sleeps after 15 idle minutes, and the first visit then takes
     about a minute.
@@ -177,39 +200,40 @@ charges.
 - **Owner database:** the owner's local research database is never uploaded or
   opened by the hosted version, which starts with an empty Turso database.
 
-## Deploy (Render Free and Turso Free)
+## Deploy (Vercel Hobby, Render Free, Turso Free)
 
-No billing card is needed for either service. Check each provider's current
-free-plan terms first.
+No billing card is needed for any of these. Check each provider's current
+free-plan terms first, and never add a payment method or enable overages.
 
-1. **Turso:**
-   - Create a Free database and a database token.
-   - Confirm overages are **off**.
-   - With `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` set in your shell, run
-     `uv run -m bizlens.dbtool turso-status`. It only creates empty tables.
-2. **Gemini:**
-   - Create a key in a Google AI Studio project without billing.
-   - Note the requests-per-day limit AI Studio shows for it.
-3. **Render:** create a Free web service from this repository. `render.yaml`
-   sets the build, the start command, region and non-secret settings.
-4. **Secrets:** enter these in Render's dashboard, never in Git:
+1. **Turso:** create a Free database and a database token; confirm overages are
+   **off**. Optionally check it with `uv run -m bizlens.dbtool turso-status`
+   (with `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` set in your shell); it only
+   creates empty tables. Never run `turso-push` for the public site.
+2. **Gemini:** create a key in a Google AI Studio project without billing and
+   note the requests-per-day limit AI Studio shows.
+3. **Render:** New > Blueprint, pick this repository. `render.yaml` creates the
+   Free web service `bizlens-api`, generates `BIZLENS_OWNER_CODE`,
+   `BIZLENS_SECRET_KEY` and `BIZLENS_PROXY_SECRET`, and asks for:
 
    | Setting | Value |
    |---|---|
-   | `BIZLENS_PUBLIC_HOST` | your `*.onrender.com` host name |
-   | `BIZLENS_OWNER_CODE` | 24+ random characters, for the owner's Settings page |
-   | `BIZLENS_SECRET_KEY` | 32+ different random characters; changing it later disconnects every visitor |
+   | `BIZLENS_PUBLIC_HOST` | the Vercel host name, e.g. `bizlens-ai.vercel.app` |
    | `GEMINI_API_KEY`, `GEMINI_FREE_TIER_CONFIRMED` | your key, and `yes` once billing is confirmed off |
-   | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `TURSO_FREE_PLAN_CONFIRMED` | your Turso database, token, and `yes` |
-   | `BIZLENS_LIMIT_GEMINI_PER_DAY` | optional; set it below your AI Studio daily limit |
+   | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `TURSO_FREE_PLAN_CONFIRMED` | your database, token, and `yes` |
 
-5. **Deploy, then check:**
-   - `/healthz` responds.
-   - Two browsers each research a company and cannot see each other's work.
-   - Comparison and exports work, and limits refuse politely.
-   - Research is still there after a manual restart.
+   The limits in `render.yaml` are the tested defaults; lower
+   `BIZLENS_LIMIT_GEMINI_PER_DAY` below your AI Studio limit if needed.
+4. **Vercel:** Add New > Project, import this repository, set Root Directory to
+   `frontend` and Framework Preset to "Other". Add environment variables
+   `BIZLENS_API_ORIGIN` (`https://<service>.onrender.com`) and
+   `BIZLENS_PROXY_SECRET` (copy it from Render's Environment page). Deploy.
+5. **Check:** `https://<service>.onrender.com/healthz` responds; opening any
+   other Render address directly is refused; through the Vercel address, two
+   browsers each research a company and cannot see each other's work;
+   comparison, exports and limits work; research is still there after a manual
+   restart on Render.
 
-All settings and limits are described in
+See [frontend/README.md](frontend/README.md) and
 [docs/OPERATIONS.md](docs/OPERATIONS.md#public-mode-bizlens_public_host-set).
 
 ## The original crawler

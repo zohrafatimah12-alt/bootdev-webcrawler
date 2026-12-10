@@ -106,6 +106,8 @@ to a workspace (there is no login to prove ownership).
 | `BIZLENS_OWNER_CODE` | Owner code (24+ characters) for `/owner`; only Settings and usage need it |
 | `BIZLENS_SECRET_KEY` | 32+ random characters, different from the owner code. Signs cookies and hashes addresses; changing it detaches every visitor from their workspace |
 | `BIZLENS_WORKSPACES` | Folder for workspace files and `control.db` |
+| `BIZLENS_PROXY_SECRET` | 32+ characters shared with the Vercel front end. When set, every request except `GET /healthz` must carry it in `X-BizLens-Proxy`; then (and only then) `X-Forwarded-Host`, the first `X-Forwarded-For` entry and `X-Vercel-IP-Country` are trusted |
+| `BIZLENS_BACKEND_HOST` | This server's own host name (Render sets `RENDER_EXTERNAL_HOSTNAME`, which is used instead) |
 | `BIZLENS_LIMIT_*` | Optional limits, below |
 
 Shared limits live in `control.db` (copied to Turso, so restarts do not reset
@@ -122,6 +124,15 @@ them). Addresses are stored only as keyed hashes.
 | `MAX_PAGES` / `MAX_EXTRA_URLS` | 10 / 2 | per collection |
 | `WORKSPACE_MB` | 8 | one workspace file |
 | `RETENTION_DAYS` | 30 | unused workspaces are deleted (never less than 7) |
+
+AI analysis is offered only when the verified proxy reports a country listed in
+`bizlens/web/regions.py`: Google's available regions minus the EEA, Switzerland
+and the UK (Gemini API terms allow only paid services there). Unknown countries
+are refused, so without the proxy nobody gets AI analysis. Recheck that list
+against https://aistudio.google.com/docs/available-regions and the terms before
+changing it. Public pages are sent with `Cache-Control: private, no-store` so no
+shared cache keeps one visitor's page. The form token is derived from
+`BIZLENS_SECRET_KEY`, so open forms survive the free service sleeping.
 
 Gemini's real free limits are per Google project and shown only in AI Studio;
 set `GEMINI_PER_DAY` below the requests-per-day shown there. Requests count

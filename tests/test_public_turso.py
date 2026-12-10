@@ -3,6 +3,7 @@
 import base64
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -18,6 +19,7 @@ from bizlens.analysis.provider import QuotaExceededError
 from bizlens.safety import SafetyPolicy
 import os
 
+from bizlens.web.security import CSRF_KEY
 from bizlens.web.app import PERSIST_KEY, QUOTA_KEY, WORKSPACES_KEY, run_retention
 from bizlens.web.public import OWNER_COOKIE, PublicConfig, RateLimiter
 from bizlens.web.quota import Limits, Quota
@@ -45,6 +47,7 @@ class FakeTurso:
     """Answers the /v2/pipeline protocol from a real in-memory SQLite database."""
 
     def __init__(self):
+        self.lock = threading.RLock()
         self.database = sqlite3.connect(":memory:", check_same_thread=False)
         self.trust_env = True
         self.blocked = False
@@ -73,6 +76,10 @@ class FakeTurso:
         return {"type": "text", "value": str(value)}
 
     def post(self, url, json, timeout, headers):
+        with self.lock:                  # one request at a time, like a server
+            return self._post(url, json, timeout, headers)
+
+    def _post(self, url, json, timeout, headers):
         self.calls += 1
         self.urls.add(url)
         if headers.get("Authorization") != f"Bearer {TOKEN}":
@@ -240,8 +247,13 @@ class TestSnapshots(unittest.TestCase):
                     "SELECT count(*) FROM bizlens_files").fetchone()[0], expected)
 
 
+BACKEND = "bizlens-api.onrender.com"
+PROXY = "proxy-secret-for-tests-0123456789-abcdef"
+
+
 def public_config(**limits):
-    return PublicConfig(HOST, CODE, SECRET.encode(), Limits(**limits))
+    return PublicConfig(HOST, CODE, SECRET.encode(), Limits(**limits), PROXY,
+                        frozenset({BACKEND}))
 
 
 class TestPublicHelpers(unittest.TestCase):
@@ -374,6 +386,15 @@ class PublicCase(WebCase):
         await super().start(**options)
         self.app[PERSIST_KEY].delay = 0
 
+    country = "IN"                     # what Vercel reports for the visitor
+    address = "203.0.113.7"
+
+    def via_proxy(self):
+        """Headers the Vercel front end adds to every request it forwards."""
+        return {"Host": BACKEND, "X-Forwarded-Host": HOST, "X-BizLens-Proxy": PROXY,
+                "X-Forwarded-For": f"{self.address}, 76.76.21.21",
+                "X-Vercel-IP-Country": self.country}
+
     def url(self, name):
         return f"http://{name}:{self.site.server.port}/"
 
@@ -386,20 +407,20 @@ class PublicCase(WebCase):
         self.current = name
 
     async def get(self, path, status=200, **headers):
-        response = await self.client.get(path, headers={"Host": HOST, **headers},
+        response = await self.client.get(path, headers={**self.via_proxy(), **headers},
                                          allow_redirects=False)
         self.assertEqual(response.status, status, path)
         return await response.text()
 
     async def post(self, path, data, **options):
-        headers = {"Host": HOST, **options.pop("headers", {})}
+        headers = {**self.via_proxy(), **options.pop("headers", {})}
         return await super().post(path, data, headers=headers, **options)
 
     async def finish_job(self, response):
         self.assertEqual(response.status, 303, await response.text())
         job_url = response.headers["Location"]
         for _ in range(300):
-            reply = await self.client.get(f"{job_url}/status", headers={"Host": HOST})
+            reply = await self.client.get(f"{job_url}/status", headers=self.via_proxy())
             state = await reply.json()
             if state["status"] != "running":
                 return state
@@ -447,7 +468,7 @@ class TestPublicVisitorJourney(PublicCase):
         html_text = await self.get("/compare?a=a.test&b=b.test")
         self.assertNotIn("must be collected first", html_text)
         for kind in ("json", "csv.zip", "html"):
-            response = await self.client.get(f"/export/a.test.{kind}", headers={"Host": HOST})
+            response = await self.client.get(f"/export/a.test.{kind}", headers=self.via_proxy())
             self.assertEqual(response.status, 200, kind)
             self.assertGreater(len(await response.read()), 100)
         # Saved copies reach Turso: one workspace plus the shared limits.
@@ -502,6 +523,57 @@ class TestPublicVisitorJourney(PublicCase):
         self.assertEqual((await self.client.get("/research")).status, 403)
         response = await self.client.get("/healthz", headers={"Host": "10.0.0.5:10000"})
         self.assertEqual(response.status, 200)
+
+    async def test_requests_must_come_through_the_proxy(self):
+        direct = {"Host": BACKEND, "X-Forwarded-Host": HOST}
+        for headers in (direct, {**direct, "X-BizLens-Proxy": "wrong"},
+                        {**self.via_proxy(), "Host": "evil.example"},
+                        {**self.via_proxy(), "X-Forwarded-Host": "evil.example"}):
+            with self.subTest(headers=headers):
+                response = await self.client.get("/research", headers=headers)
+                self.assertEqual(response.status, 403)
+        response = await self.post("/collect", {"url": self.url("a.test")},
+                                   headers={"Origin": "https://evil.example"})
+        self.assertEqual(response.status, 403)
+        response = await self.post("/collect", {"url": self.url("a.test")},
+                                   headers={"Origin": f"https://{HOST}"})
+        self.assertEqual(response.status, 303)
+
+    async def test_visitor_address_comes_from_the_proxy_only(self):
+        seen = []
+        original = Workspaces.visitor_hash
+        with mock.patch.object(Workspaces, "visitor_hash", autospec=True,
+                               side_effect=lambda w, a: seen.append(a) or original(w, a)):
+            await self.collect("a.test")
+        self.assertIn(self.address, seen)
+        self.assertNotIn("76.76.21.21", seen)
+
+    async def test_ai_is_refused_outside_free_tier_regions(self):
+        await self.collect("a.test")
+        for country in ("DE", "GB", "CH", "NO", "CN", ""):
+            with self.subTest(country=country):
+                self.country = country
+                page = await self.get("/c/a.test/analyze")
+                self.assertIn("not available in the EEA", page)
+                response = await self.post("/c/a.test/analyze", {
+                    "run": "1", "step": "profile", "payload": "0" * 64, "nonce": "x",
+                    "consent": "send-one-request", "eligible": "yes"})
+                self.assertEqual(response.status, 403)
+                self.assertIn("not available in the EEA", await response.text())
+        self.assertEqual(self.provider.calls, [])                    # nothing sent
+        self.country = "IN"
+        response = await self.analyze("a.test")
+        self.assertEqual(response.status, 303)
+
+    async def test_pages_are_never_cached_by_shared_caches(self):
+        response = await self.client.get("/research", headers=self.via_proxy())
+        self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+        self.assertIn("Cookie", response.headers["Vary"])
+
+    async def test_forms_keep_working_after_a_restart(self):
+        token = self.app[CSRF_KEY]
+        await self.start()
+        self.assertEqual(self.app[CSRF_KEY], token)
 
     async def test_guide_sample_and_privacy_pages(self):
         guide = await self.get("/guide")
@@ -608,8 +680,11 @@ class TestRetention(PublicCase):
         connection.close()
         path = self.app[WORKSPACES_KEY].path(workspace)
         os.utime(path, (moment.timestamp(), moment.timestamp()))
-        self.fake.database.execute("UPDATE bizlens_files SET created_at = ? WHERE name = ?",
-                                   (moment.isoformat(timespec="seconds"), f"w-{workspace}"))
+        with self.fake.lock:
+            self.fake.database.execute("UPDATE bizlens_files SET created_at = ? WHERE name = ?",
+                                       (moment.isoformat(timespec="seconds"),
+                                        f"w-{workspace}"))
+            self.fake.database.commit()
         self.app[WORKSPACES_KEY].used_on.pop(workspace, None)   # a new process
 
     async def two_visitors(self):

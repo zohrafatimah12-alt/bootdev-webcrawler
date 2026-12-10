@@ -71,6 +71,8 @@ bizlens/
   web/jobs.py                       one background job at a time
   web/public.py, web/persist.py     public mode settings; saving copies to Turso
   web/workspaces.py, web/quota.py   visitor workspaces; shared limits
+  web/regions.py                    countries allowed Gemini free-tier requests
+frontend/                           Vercel: static assets + proxy to Render
   web/templates/                    dashboard pages and export
   web/static/css/tokens.css         shared design tokens
   web/static/css/styles.css         landing page
@@ -214,7 +216,10 @@ analysis -> Pandas datasets -> web pages, Plotly charts and exports.
   mode (`web/public.py`): one allowed host; a private workspace file per signed
   cookie (`web/workspaces.py`) and never the owner's database; shared limits in
   `control.db` (`web/quota.py`); Settings only for the signed-in owner; AI needs
-  the 18+/not-EEA-CH-UK confirmation. Never loosen these.
+  the 18+/not-EEA-CH-UK confirmation and a country from `web/regions.py`
+  (fail closed). Behind Vercel (`frontend/`), only requests with
+  `BIZLENS_PROXY_SECRET` are answered and only then are forwarded headers
+  trusted. Never loosen these.
 - Retention (user's decision, 2026-12-10): workspaces unused for 30 days are
   deleted, locally and in Turso; Turso keeps 3 copies per file; usage events
   go after 40 days. Cleanup may only delete `w-<22 chars>` names, never a
