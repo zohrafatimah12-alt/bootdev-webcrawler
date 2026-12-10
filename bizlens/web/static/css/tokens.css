@@ -1,20 +1,20 @@
-/* BizLens design tokens, shared by the website and the workspace.
-   Website (Group A): plum-black and magenta heroes; off-white editorial pages
-   with deep-plum pill buttons. Data (Group B): charcoal dossier bands, serif
-   display, mono metadata, paper file cards, numbered tiles and unit squares. */
+/* BizLens design tokens: Editorial Research Archive.
+   Charcoal desk, ivory documents, cobalt folders, archive red and yellow slips. */
 :root {
-  --plum-950: #120912; --plum-900: #1f0f22; --plum-800: #33162f; --plum-700: #4d1f43;
-  --magenta: #cf2f86; --magenta-bright: #ee55a8; --rose: #f4b8d8;
-  --paper: #faf8fa; --card: #ffffff; --cream: #f6f2ea; --tint: #f2ecf3;
-  --ink: #1d1420; --muted: #645968; --line: #e6dee6; --line-strong: #cfc3cf;
-  --charcoal: #1b191c; --cobalt: #2149d6; --navy: #17222f; --steel: #9db4c9;
+  --night: #131214; --charcoal: #1b1a1c; --charcoal-2: #252326; --warm-grey: #3a3634;
+  --ivory: #f3efe4; --paper: #faf7ef; --paper-edge: #ddd5c2;
+  --ink: #1a1713; --ink-soft: #55504a;
+  --on-dark: #f0ebe0; --on-dark-soft: #b9b2a6; --line-dark: rgba(240, 235, 224, .16);
+  --cobalt: #2147d1; --cobalt-deep: #18359e; --red: #c4261b; --yellow: #f6da68; --pink: #e9aeb2;
+  --amber-glow: #d98a3d;
   /* verification states: always written out; colour only supports the word */
-  --v-verified: #146c43; --v-unverified: #2149d6; --v-needs_review: #8a5200;
-  --v-hypothesis: #7a2f9e; --v-rejected: #a8241c; --v-none: #6a6270;
-  --head: "Outfit", "Segoe UI", system-ui, sans-serif;
-  --body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --v-verified: #12603a; --v-unverified: #1d3fbd; --v-needs_review: #7d4700;
+  --v-hypothesis: #652786; --v-rejected: #9f1c15; --v-none: #5d5750;
   --serif: "Newsreader", Georgia, "Times New Roman", serif;
+  --body: "Inter", "Segoe UI", system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", monospace;
+  --wide: "Archivo", "Inter", system-ui, sans-serif;
+  --grain: url("/static/img/paper.svg");
 }
 .v-verified { --state: var(--v-verified); } .v-unverified { --state: var(--v-unverified); }
 .v-needs_review { --state: var(--v-needs_review); } .v-hypothesis { --state: var(--v-hypothesis); }

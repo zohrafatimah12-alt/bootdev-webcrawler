@@ -6,7 +6,7 @@
   <title>BizLens AI | Company research you can check</title>
   <meta name="description" content="BizLens AI is a local company research tool that links statements to quotes from public web pages.">
   <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@400;500;600&family=Newsreader:opsz,wght@6..72,300;6..72,400;6..72,500&family=IBM+Plex+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112..125,400..600&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;1,6..72,300&family=IBM+Plex+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/styles.css">
   <script src="/static/js/app.js" defer></script>
@@ -15,13 +15,11 @@
 <a class="skip" href="#analyze">Skip to the company address form</a>
 
 <header class="hero" id="home">
-  <div class="beams" aria-hidden="true"></div>
   <div class="nav wrap">
     <a class="logo" href="#home"><span class="logo-mark" aria-hidden="true"></span>BizLens</a>
     <button class="menu-btn" type="button" aria-expanded="false" aria-controls="menu" aria-label="Open menu"><i></i><i></i><i></i></button>
     <div class="nav-menu" id="menu">
       <nav class="nav-pill" aria-label="Main">
-        <a class="active" href="#home">Home</a>
         <a href="#how">How it works</a>
         <a href="#reports">Reports</a>
         <a href="#evidence">Evidence</a>
@@ -35,28 +33,36 @@
           </div>
         </details>
       </nav>
-      <a class="btn btn-accent nav-cta" href="/research">Open workspace</a>
+      <a class="btn btn-light nav-cta" href="/research">Open workspace</a>
     </div>
   </div>
 
   <div class="hero-body wrap">
-    <h1>Company research,<br>backed by evidence</h1>
-    <p class="hero-sub">Turn a company's public website into a business research report you can check, line by line.</p>
-    <form class="url-form" id="analyze" action="/research" method="get" novalidate>
-      <label class="sr-only" for="company-url">Company website URL</label>
-      <input id="company-url" name="url" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://example.com">
-      <button class="btn btn-light" type="submit">Analyze <span aria-hidden="true">→</span></button>
-    </form>
-    <p class="form-status" id="form-status" role="status">Public websites only. You confirm before anything runs.</p>
-  </div>
+    <div class="hero-copy">
+      <p class="tag">Business research archive</p>
+      <h1>Company research <span>filed with its evidence</span></h1>
+      <p class="hero-sub">Turn a company's public website into a research file you can check, line by line.</p>
+      <form class="url-form" id="analyze" action="/research" method="get" novalidate>
+        <label class="sr-only" for="company-url">Company website URL</label>
+        <input id="company-url" name="url" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://example.com">
+        <button class="btn btn-accent" type="submit">Analyze <span aria-hidden="true">→</span></button>
+      </form>
+      <p class="form-status" id="form-status" role="status">Public websites only. You confirm before anything runs.</p>
+    </div>
 
-  <div class="orbit" aria-hidden="true">
-    <img class="arcs" src="/static/img/arcs.svg" alt="" width="1200" height="520">
-    <div class="chip chip-a"><small>Business model</small><strong>How it earns</strong></div>
-    <div class="chip chip-b"><small>Evidence</small><strong>Source quotes</strong></div>
-    <div class="chip chip-c"><small>Analysis</small><strong>SWOT</strong></div>
-    <div class="chip chip-d"><small>Research</small><strong>Competitors</strong></div>
-    <div class="chip chip-e"><small>History</small><strong>Versions</strong></div>
+    <div class="archive" aria-hidden="true">
+      <div class="binder">
+        <span class="side-tab tab-red">Evidence</span><span class="side-tab tab-blue">Findings</span>
+        <div class="sheet sheet-main">
+          <span class="stamp">File</span>
+          <p class="sheet-title">Unverified</p>
+          <p class="margin-note">Statement filed beside its source. Awaiting your reading.</p>
+          <p class="sheet-text">A finding stays unverified until you have read the words it came from and decided.</p>
+        </div>
+        <div class="sheet sheet-excerpt"><p class="sheet-title small">Source excerpt</p><p>The page's own words are kept apart from anything written about them.</p></div>
+        <div class="slip-yellow"><b>SOURCE SLIP</b><span>Page address</span><span>Date collected</span><span>Page type</span></div>
+      </div>
+    </div>
   </div>
 </header>
 
@@ -112,7 +118,6 @@
 
 <section class="section wrap" id="compare" aria-labelledby="start-title">
   <div class="closing">
-    <img class="closing-arcs" src="/static/img/arcs.svg" alt="" width="1200" height="520">
     <h2 id="start-title">Start with one company website</h2>
     <p>Runs on your computer. Collecting a website does not call any AI service.</p>
     <div class="actions"><a class="btn btn-light" href="/research">Open the workspace</a><a class="btn btn-ghost" href="/compare">Compare companies</a></div>
@@ -124,12 +129,8 @@
   <a class="logo" href="#home"><span class="logo-mark" aria-hidden="true"></span>BizLens</a>
   <p>Statements are AI-written from public web pages and may be wrong or incomplete.</p>
   <p class="credits">Visual direction informed by concepts on Dribbble:
-    <a href="https://dribbble.com/shots/26366960-Data-Analytics-Website" target="_blank" rel="noopener noreferrer">QClay</a>,
-    <a href="https://dribbble.com/shots/27815098-Resona-Synthetic-Customers-Lab" target="_blank" rel="noopener noreferrer">Eloqwnt</a>,
-    <a href="https://dribbble.com/shots/27011214-AI-Data-Science-Consulting-Website" target="_blank" rel="noopener noreferrer">SuperDesign</a>,
-    <a href="https://dribbble.com/shots/26822043-Data-Visualization-Website-Interactive-Fragments-Page" target="_blank" rel="noopener noreferrer">tubik (fragments)</a>,
-    <a href="https://dribbble.com/shots/26818093-Data-Visualization-Website-Interactive-Navigation" target="_blank" rel="noopener noreferrer">tubik (navigation)</a> and
-    <a href="https://dribbble.com/shots/27911292-AI-Website-Hero-Pennaweir" target="_blank" rel="noopener noreferrer">Kyryll Kreitser</a>. All artwork here is original.</p>
+    <a href="https://dribbble.com/shots/26818093-Data-Visualization-Website-Interactive-Navigation" target="_blank" rel="noopener noreferrer">tubik</a> and
+    <a href="https://dribbble.com/shots/27701680-AI-Agent-Website" target="_blank" rel="noopener noreferrer">Imran Hossen</a>, with earlier references by QClay, Eloqwnt, SuperDesign and Kyryll Kreitser. All artwork here is original.</p>
 </footer>
 </body>
 </html>

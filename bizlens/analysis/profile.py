@@ -4,6 +4,8 @@ from bizlens.analysis import prompts
 from bizlens.analysis.evidence import (
     contains_phrase,
     find_excerpt,
+    is_free,
+    is_short_label,
     shows_earning,
     shows_price,
     statement_problem,
@@ -86,7 +88,7 @@ def verify_claim(raw: dict, section: str, field_name: str, subject: str,
     if field_name == "pricing":
         if not any(shows_price(e) for e in excerpts):
             return reject("the quoted evidence shows no price")
-        if not (any(c.isdigit() for c in statement) or contains_phrase(statement, "free")):
+        if not (any(c.isdigit() for c in statement) or is_free(statement)):
             return reject("the statement gives no price")
     if field_name == "revenue_stream":
         if not any(shows_earning(e) for e in excerpts):
@@ -112,6 +114,10 @@ def verify_claim(raw: dict, section: str, field_name: str, subject: str,
                 gaps := support_gaps(statement, excerpts, subject)):
             label = "needs_review"
             note = "not shown by the quotes: " + ", ".join(gaps)
+    if (label in ("company_stated", "source_stated") and field_name != "company_name"
+            and all(is_short_label(e) for e in excerpts)):
+        label = "needs_review"
+        note = "the only evidence is a short label without surrounding context"
     return Claim(section, statement, label, evidence, note)
 
 

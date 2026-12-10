@@ -35,7 +35,9 @@ class RobotsRules:
         self,
         rules: list[tuple[bool, str]] | None = None,
         crawl_delay: float | None = None,
+        sitemaps: list[str] | None = None,
     ):
+        self.sitemaps = sitemaps or []
         self.rules = rules or []
         self.crawl_delay = crawl_delay
 
@@ -81,7 +83,10 @@ class RobotsRules:
                     delay = min(seconds, MAX_DELAY_SECONDS)
             elif value:
                 rules.append((key == "allow", unquote(value)))
-        return cls(rules, delay)
+        sitemaps = [
+            line.split(":", 1)[1].strip() for line in text.splitlines()
+            if line.lower().startswith("sitemap:")]
+        return cls(rules, delay, sitemaps)
 
     def allowed(self, path_and_query: str) -> bool:
         path = unquote(path_and_query) or "/"

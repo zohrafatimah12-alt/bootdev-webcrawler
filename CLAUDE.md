@@ -194,6 +194,16 @@ analysis -> Pandas datasets -> web pages, Plotly charts and exports.
 - Competitors come from the user or from quoted comparison wording. No model
   memory, no paid search. Candidates are hypotheses until the user confirms.
 
+## Research pipeline rules
+
+- Terms, privacy and login pages are never sent. "_" in addresses counts as "-".
+- Sitemap links obey the same robots, scope and address checks as page links.
+- Each distinct page description is sent once and is part of the quotable text.
+- A quote under the usual minimum is allowed only if it is a whole block of two
+  or more words. A fact backed only by such labels is Needs review.
+- Improve results through collection, selection and prompts, never by loosening
+  evidence checks or filling gaps. JavaScript-only content is not read; warn.
+
 ## Web rules (do not weaken)
 
 - Local only: loopback hosts, no login. Do not allow other `--host` values or
@@ -247,19 +257,19 @@ analysis -> Pandas datasets -> web pages, Plotly charts and exports.
 - Never claim something works or is deployed without verifying it.
 - Do not commit or push unless the user asks.
 
-## Design system (approved 2026-11-30; replaces the earlier Omotive design)
+## Design system: Editorial Research Archive (2026-11-30)
 
-- **Website (Group A):** QClay "Data Analytics Website" 26366960 (plum-black
-  hero, magenta beams and arcs, centred headline, pill nav, glass chips) and
-  Resona 27815098 (off-white editorial layout, mono eyebrows, deep-plum pill
-  buttons, soft lilac panel).
-- **Data (Group B):** Quantix 27011214 (calm navy panel, muted accent word),
-  tubik 26822043 and 26818093 (charcoal band, serif display, mono metadata,
-  breadcrumbs, file cards with status words), Pennaweir 27911292 (numbered
-  tiles, one-square-per-item grid, step lists).
-- Only still frames were viewed. Do not use the excluded Omotive reference.
-  `static/js/art.js` and `static/img/squares.svg` are unused leftovers of it.
-- Tokens: `static/css/tokens.css`. Fonts: Outfit, Inter, Newsreader, IBM Plex
-  Mono (Google Fonts). All artwork is original; never copy the designers' assets,
-  figures, scores or testimonials.
+- **Documents and data (primary):** the user's screenshot of tubik "Interactive
+  Navigation" (cobalt binder, punched ivory sheet, italic serif status, stamp
+  box, pink excerpt, yellow slip, red side tabs).
+- **Landing hero:** Imran Hossen "AI Agent Website" 27701680 (warm light on
+  near-black, wide uppercase headline with a dimmed second half).
+- Findings are punched documents; fields with research are tabbed folders; gaps
+  are dashed empty slips, never styled as documents; source words appear only as
+  pink excerpts with a yellow source slip.
+- Tokens `static/css/tokens.css`; workspace `dashboard.css`; landing
+  `styles.css`. Edit rules in place; do not add override stylesheets. Fonts:
+  Newsreader, IBM Plex Mono, Inter, Archivo. Artwork is original CSS.
+- Status is always written, with a symbol and border style as well as colour.
+- Unused: `js/art.js`, `img/squares.svg`, `img/arcs.svg`.
 - Copy describes only what exists. No invented metrics, logos or customers.

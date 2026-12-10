@@ -25,6 +25,7 @@ class TestWebApp(unittest.IsolatedAsyncioTestCase):
     async def test_local_assets_load(self):
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         css = (STATIC_DIR / "css" / "styles.css").read_text(encoding="utf-8")
+        css += (STATIC_DIR / "css" / "tokens.css").read_text(encoding="utf-8")
         paths = set(re.findall(r'["\'](/static/[^"\']+)["\']', html + css))
         self.assertGreaterEqual(len(paths), 5)
         for path in paths:

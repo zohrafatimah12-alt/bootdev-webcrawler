@@ -6,18 +6,19 @@ from collections import Counter
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from bizlens.extract import classify_page
+from bizlens.extract import classify_page, same_content, skip_reason
 
-PROMPT_VERSION = "phase8-profile-1"
+PROMPT_VERSION = "phase8-profile-2"
 
 # Best sources first. Legal, careers and blog pages are not sent.
-TYPE_ORDER = ("home", "about", "pricing", "products", "partners", "investors",
-              "press", "contact", "other")
+TYPE_ORDER = ("home", "about", "pricing", "products", "solutions", "partners",
+              "investors", "press", "careers", "contact", "other")
 MAX_TOTAL_CHARS = 70_000
 MAX_PAGE_CHARS = 8_000
 MAX_PAGES = 16
-MAX_PER_TYPE = {"products": 8, "other": 5, "press": 2}
+MAX_PER_TYPE = {"products": 8, "solutions": 4, "other": 5, "press": 2, "careers": 1}
 MIN_PAGE_CHARS = 100
+META_PREFIX_CHARS = 400
 
 OVERVIEW_FIELDS = {
     "company_name": "Company name",
@@ -72,6 +73,11 @@ SYSTEM = """You extract company information for a research report.
 Rules:
 1. Use only the page text supplied in this request. Do not use anything you
    remember about this or any other company.
+   Be thorough: read every page, then consider every overview field, every
+   business model field and every product field in turn. Report each distinct
+   product, service or plan the pages name as its own product, with every field
+   the pages support. Give several short statements for a field when the pages
+   say several things.
 2. One statement says ONE thing, in at most 25 simple words. Give several
    short statements instead of one long one.
 3. For a fact, use the words of your quotes. Add no detail, adjective or
@@ -79,7 +85,9 @@ Rules:
 4. Every statement needs evidence quotes copied character for character, each
    from one line of one page, with that page's source_id. Never join lines,
    shorten with "..." or reword. If a detail is split across lines, give one
-   quote per line. Short price or number lines may be quoted.
+   quote per line. A short price or number line may be quoted, and so may a
+   short line of two or more words if you copy the WHOLE line. Never quote a
+   single word. Prefer the full sentence that gives a short label its meaning.
 5. Never invent or estimate facts, figures, prices, dates, places, partners,
    suppliers, competitors or quotations. Do not mention competitors.
 6. A statement may contain a number, amount, currency or proper name only if it
@@ -185,11 +193,14 @@ def testimonial_lines(lines: list[str]) -> set[int]:
 def select_pages(rows, max_total: int = MAX_TOTAL_CHARS) -> list[SourcePage]:
     """`rows` are saved pages. Menus repeated across pages are sent only once."""
     typed = []
+    kept_text: list[str] = []
     for row in rows:
         # Re-read the type from the address so older crawls benefit from new rules.
         kind = row["page_type"]
         if kind == "other":
             kind = classify_page(row["url"])[0]
+        if kind == "other" and skip_reason(row["url"]):
+            continue   # login screens saved by older collections
         if kind in TYPE_ORDER and not PEOPLE_SEGMENTS & set(
                 urlsplit(row["url"]).path.lower().split("/")):
             typed.append((kind, row))
@@ -198,6 +209,7 @@ def select_pages(rows, max_total: int = MAX_TOTAL_CHARS) -> list[SourcePage]:
     counts = Counter(line for _, row in typed for line in set(row["text"].split("\n")))
     repeated = {line for line, n in counts.items() if len(typed) >= 4 and n / len(typed) >= 0.6}
     seen: set[str] = set()
+    seen_meta: set[str] = set()
     used: Counter = Counter()
     pages: list[SourcePage] = []
     remaining = max_total
@@ -206,7 +218,18 @@ def select_pages(rows, max_total: int = MAX_TOTAL_CHARS) -> list[SourcePage]:
             break
         if used[kind] >= MAX_PER_TYPE.get(kind, MAX_PAGES):
             continue
-        all_lines = row["text"].split("\n")
+        # "?list=ai" style variants repeat the same listing.
+        if "?" in row["url"] and any(same_content(row["text"], t) for t in kept_text):
+            continue
+        # The page's own description is part of the page: send it, and check
+        # quotes against it. Sites often repeat one description, so only once.
+        description = " ".join(
+            (row["meta_description"] if "meta_description" in row.keys() else "").split()
+        )[:META_PREFIX_CHARS]
+        if description in seen_meta:
+            description = ""
+        full_text = f"{description}\n{row['text']}" if description else row["text"]
+        all_lines = full_text.split("\n")
         testimonials = testimonial_lines(all_lines)
         lines, size = [], 0
         for index, line in enumerate(all_lines):
@@ -221,11 +244,13 @@ def select_pages(rows, max_total: int = MAX_TOTAL_CHARS) -> list[SourcePage]:
         if size < MIN_PAGE_CHARS:
             continue
         used[kind] += 1
+        seen_meta.add(description)
+        kept_text.append(row["text"])
         remaining -= size
         pages.append(SourcePage(
             ref=f"S{len(pages) + 1}", source_id=row["source_id"], url=row["url"],
             source_type=row["source_type"], page_type=kind,
-            title=row["title"], text=row["text"], sent_text="\n".join(lines),
+            title=row["title"], text=full_text, sent_text="\n".join(lines),
         ))
     return pages
 

@@ -7,14 +7,14 @@
 * { box-sizing: border-box; }
 body { margin: 0; color: #1d1420; font: 14px/1.55 Inter, "Segoe UI", system-ui, sans-serif; }
 main { max-width: 780px; margin: 0 auto; padding: 24px 20px; }
-.cover { page: cover; display: flex; flex-direction: column; justify-content: space-between; min-height: 96vh; padding: 56px 48px; color: #fff; background: radial-gradient(120% 55% at 50% 112%, #d6338a 0%, #6d1a50 34%, transparent 62%), #160b18; -webkit-print-color-adjust: exact; print-color-adjust: exact; break-after: page; }
-.cover .brand { letter-spacing: .08em; font-weight: 600; } .cover h1 { font: 500 52px/1.05 Outfit, "Segoe UI", sans-serif; margin: 0 0 12px; overflow-wrap: anywhere; } .cover p { margin: 4px 0; color: #eadfe9; }
+.cover { page: cover; display: flex; flex-direction: column; justify-content: space-between; min-height: 96vh; padding: 56px 48px; color: #fff; background: linear-gradient(90deg, transparent calc(100% - 26px), #c4261b calc(100% - 26px)), linear-gradient(#2147d1, #2147d1) 0 100% / calc(100% - 26px) 30% no-repeat, #1b1a1c; -webkit-print-color-adjust: exact; print-color-adjust: exact; break-after: page; }
+.cover h1 { font-family: Newsreader, Georgia, serif !important; font-weight: 300 !important; } .cover .brand { letter-spacing: .08em; font-weight: 600; } .cover h1 { font: 500 52px/1.05 Outfit, "Segoe UI", sans-serif; margin: 0 0 12px; overflow-wrap: anywhere; } .cover p { margin: 4px 0; color: #eadfe9; }
 h2 { font: 500 24px/1.2 Newsreader, Georgia, serif; margin: 30px 0 10px; padding-bottom: 6px; border-bottom: 2px solid #1d1420; break-after: avoid; }
 h3 { font-size: 15px; margin: 18px 0 6px; break-after: avoid; }
 .mono, .label, small { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 11px; color: #6a5f6e; }
 .label { text-transform: uppercase; letter-spacing: .04em; color: #4a2a52; }
-.item { margin: 0 0 14px; break-inside: avoid; } .item p { margin: 3px 0; }
-blockquote { margin: 5px 0 5px; padding: 3px 12px; border-left: 3px solid #b985a8; color: #40333f; overflow-wrap: anywhere; }
+.item { margin: 0 0 14px; padding: 10px 14px; border-left: 5px solid #2147d1; background: #f7f4ea; break-inside: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .item p { margin: 3px 0; }
+blockquote { margin: 6px 0; padding: 5px 12px; background: #f6e3e4; border-left: 3px solid #c4261b; color: #2c2420; -webkit-print-color-adjust: exact; print-color-adjust: exact; overflow-wrap: anywhere; }
 a { color: #1c3fb0; overflow-wrap: anywhere; }
 .note { background: #f6f0f5; padding: 10px 14px; border-radius: 8px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; } th, td { border: 1px solid #dcd3da; padding: 6px 8px; text-align: left; vertical-align: top; overflow-wrap: anywhere; } thead { display: table-header-group; } tr { break-inside: avoid; }

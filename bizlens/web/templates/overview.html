@@ -5,13 +5,24 @@
 {% if not report.profile %}
 {{ m.empty_state('Not analyzed yet', 'The website has been collected. Preview the analysis request before anything is sent to Gemini.', '/c/' ~ (report.company.domain|urlencode) ~ '/analyze?' ~ scope, 'Preview analysis') }}
 {% endif %}
+{% if report.profile %}
+{% set lead_fields = report.overview|selectattr('key','in',['what_it_does','industry','value_proposition'])|list %}
+<section class="card lead-sheet" aria-labelledby="lead-title">
+  <div class="lead-margin">Company brief<br>Version {{ report.version.number }}<br>Researched {{ report.run.finished_at[:10] }}<br><a href="{{ report.company.website_url|safe_url }}" target="_blank" rel="noopener noreferrer">Company website ↗</a></div>
+  <div><h2 id="lead-title">{{ report.company.name or report.company.domain }}</h2>
+  {% for f in lead_fields|sort(attribute='key', reverse=true) %}
+  <div class="lead-item"><p class="mono-label">{{ f.title }}</p>
+    {% for c in f.claims[:2] %}<p class="statement">{{ c.statement }}</p><p class="actions">{{ m.badge(c) }} <a href="#claim-{{ c.id }}">Read the evidence</a></p>
+    {% else %}<p class="empty">{{ f.message }}</p>{% endfor %}</div>
+  {% endfor %}</div>
+</section>
+{% endif %}
 {{ m.metrics(metrics) }}
-<section class="card facts-card"><dl class="facts"><dt>Website</dt><dd><a href="{{ report.company.website_url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ report.company.website_url }} ↗</a></dd><dt>Latest research</dt><dd>{{ report.run.finished_at[:10] }}</dd></dl></section>
 {{ m.evidence_grid(statements, '/c/' ~ (report.company.domain|urlencode) ~ '/evidence?' ~ scope) }}
 <div class="chart-grid">{% for c in charts %}{{ m.chart(c, loop.index) }}{% endfor %}</div>
 {% if report.profile %}
 {{ m.filter_bar(filters, wanted, back) }}
-<div class="grid">{% for f in report.overview %}{{ m.field(f, wanted, csrf, back) }}{% endfor %}</div>
+{{ m.field_grid(report.overview, wanted, csrf, back) }}
 {% if wanted and not (report.overview|map(attribute='claims')|sum(start=[])|selectattr_status(wanted)) %}<p class="card empty">No overview statements have this status.</p>{% endif %}
 {{ m.rejected_list(report.rejected|selectattr('section', 'startingwith', 'overview:')|list) }}
 {% endif %}

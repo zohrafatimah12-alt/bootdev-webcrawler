@@ -83,6 +83,16 @@ def _long_enough(quote: str) -> bool:
             and (bool(CURRENCIES.search(quote)) or len(words) >= MIN_QUOTE_WORDS))
 
 
+def is_short_label(excerpt: str) -> bool:
+    """A quote too short to carry its own context."""
+    return not _long_enough(_normalize(excerpt)[0].strip())
+
+
+def is_free(text: str) -> bool:
+    return any(contains_phrase(text, words)
+               for words in ("free", "no cost", "no-cost", "free of charge"))
+
+
 def find_excerpt(page_text: str, quote: str) -> str | None:
     """Return the page's own wording for `quote`, or None if it isn't there.
 
@@ -90,8 +100,15 @@ def find_excerpt(page_text: str, quote: str) -> str | None:
     paragraphs cannot be stitched into a sentence the page never said.
     """
     wanted = _normalize(quote)[0].strip()
-    if len(wanted) > MAX_QUOTE_CHARS or not _long_enough(wanted):
+    if not wanted or len(wanted) > MAX_QUOTE_CHARS:
         return None
+    if not _long_enough(wanted):
+        # A short label such as "No cost" counts only as a whole block of two or
+        # more words, so nothing can be cut out of a longer sentence.
+        if len(wanted.split()) < MIN_QUOTE_WORDS:
+            return None
+        return next((block for block in page_text.split("\n")
+                     if _normalize(block)[0].strip() == wanted), None)
     for block in page_text.split("\n"):
         text, origin = _normalize(block)
         start = text.find(wanted)
@@ -135,7 +152,7 @@ def shows_price(excerpt: str) -> bool:
     """A bare number ("30 minutes") is not a price."""
     if _words(excerpt) & INCOME_WORDS:
         return False
-    if contains_phrase(excerpt, "free"):
+    if is_free(excerpt):
         return True
     return bool(_numbers(excerpt)) and bool(
         _currencies(excerpt) or _words(excerpt) & PRICE_WORDS)

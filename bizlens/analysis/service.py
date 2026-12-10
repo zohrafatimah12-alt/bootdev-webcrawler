@@ -14,7 +14,8 @@ RECHECK_VERSION = "support-screen-1"
 
 def load_pages(connection: sqlite3.Connection, run_id: int) -> list[SourcePage]:
     rows = connection.execute(
-        "SELECT p.url, p.page_type, p.depth, p.title, p.text, p.source_id, s.source_type "
+        "SELECT p.url, p.page_type, p.depth, p.title, p.text, p.meta_description, "
+        "p.source_id, s.source_type "
         "FROM pages p JOIN sources s ON s.id = p.source_id WHERE p.crawl_run_id = ?",
         (run_id,),
     ).fetchall()

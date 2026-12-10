@@ -130,7 +130,8 @@ class TestCrawling(CollectorTestCase):
                                  **{p: html(p) for p in links}})
         result = await self.run_collect(max_pages=5, max_concurrency=5)
         self.assertEqual(len(result.pages), 5)
-        self.assertEqual(len([h for h in self.site.hits if "robots" not in h]), 5)
+        self.assertEqual(len([h for h in self.site.hits
+                              if "robots" not in h and "sitemap" not in h]), 5)
 
     async def test_skips_account_files_offsite_and_duplicates(self):
         same = html("Same")
@@ -146,7 +147,7 @@ class TestCrawling(CollectorTestCase):
         self.assertEqual(result.skipped["account_or_cart_page"], 2)
         self.assertEqual(result.skipped["not_a_web_page"], 1)
         self.assertEqual(result.skipped["duplicate_page"], 1)
-        requested = {hit.removeprefix("shop.test") for hit in self.site.hits}
+        requested = {hit.removeprefix("shop.test") for hit in self.site.hits} - {"/sitemap.xml"}
         self.assertEqual(requested, {"/robots.txt", "/", "/a", "/copy"})
 
     async def test_meaningful_query_strings_are_separate_pages(self):

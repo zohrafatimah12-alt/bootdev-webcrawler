@@ -19,11 +19,15 @@ from yarl import URL
 
 from bizlens import db
 from bizlens.extract import (
+    classify_link,
     classify_page,
     clean_url,
     extract_content,
+    link_texts,
     page_data_from_html,
     page_key,
+    same_content,
+    sitemap_locations,
     skip_reason,
 )
 from bizlens.robots import RobotsRules
@@ -40,7 +44,13 @@ MAX_ROBOTS_BYTES = 500_000
 MAX_PAGES_LIMIT = 100
 MAX_CONCURRENCY_LIMIT = 5
 MAX_QUEUE = 5_000
-MAX_QUERY_VARIANTS = 5
+MAX_QUERY_VARIANTS = 2
+CROWDING_STEP = 5      # each further 5 pages of one type wait a little longer
+MAX_SITEMAPS = 4       # the index plus a few child sitemaps
+MAX_SITEMAP_LINKS = 40
+MAX_SITEMAP_PER_TYPE = 8
+SITEMAP_TYPES = ("about", "pricing", "products", "solutions", "partners", "investors",
+                 "press", "careers", "contact")
 QUERY_PENALTY = 10   # ?page=2 and similar wait until plain pages are done
 MAX_RATE_LIMITS = 3
 THIN_TEXT_CHARS = 200
@@ -142,6 +152,8 @@ class SafeCrawler(AsyncCrawler):
         self._queue: list[tuple[int, int, int, str, str]] = []
         self._sequence = 0
         self._query_variants: Counter = Counter()
+        self._queued_types: Counter = Counter()
+        self._placeholder_pages = 0
         self._hashes: set[str] = set()
         self._robots: dict[str, asyncio.Task] = {}
         self._rate_lock = asyncio.Lock()
@@ -197,6 +209,7 @@ class SafeCrawler(AsyncCrawler):
         *,
         scope: set[str] | None,
         robots: bool,
+        html_only: bool = True,
     ) -> Response:
         """GET a URL, validating every redirect hop before it is requested.
 
@@ -229,7 +242,7 @@ class SafeCrawler(AsyncCrawler):
                         raise FetchError("http_error", f"HTTP {response.status}", response.status)
 
                     limit = self.max_bytes if robots else MAX_ROBOTS_BYTES
-                    if robots:
+                    if robots and html_only:
                         content_type = response.headers.get("Content-Type", "").lower()
                         if not content_type.startswith(HTML_TYPES):
                             raise FetchError("not_html", content_type or "no content type")
@@ -286,7 +299,8 @@ class SafeCrawler(AsyncCrawler):
             self.visited.add(normalized_url)
             return True
 
-    async def _enqueue(self, url: str, depth: int, source_type: str, seed: bool = False) -> None:
+    async def _enqueue(self, url: str, depth: int, source_type: str, seed: bool = False,
+                       anchor: str = "") -> None:
         try:
             url = clean_url(url)
             parsed = validate_url(url, self.policy)
@@ -312,7 +326,10 @@ class SafeCrawler(AsyncCrawler):
             if self._query_variants[path] > MAX_QUERY_VARIANTS:
                 self.result.skipped["too_many_query_variants"] += 1
                 return
-        priority = -1 if seed else classify_page(url)[1]
+        page_type, base = classify_link(url, anchor)
+        self._queued_types[page_type] += 1
+        # Many pages of one kind must not crowd out the others.
+        priority = -1 if seed else base + (self._queued_types[page_type] - 1) // CROWDING_STEP
         if parsed.query_string and not seed:
             priority += QUERY_PENALTY
         if parsed.host in self.user_hosts:
@@ -337,12 +354,18 @@ class SafeCrawler(AsyncCrawler):
             source_type = "user_provided"
         data = page_data_from_html(response.body, url)
         content = extract_content(response.body)
+        placeholders = content.pop("placeholders")
         digest = hashlib.sha256(content["text"].encode()).hexdigest()
-        if key in self.page_data or (content["text"] and digest in self._hashes):
+        path = key.split("?", 1)[0]
+        near_copy = "?" in key and any(
+            p.key.split("?", 1)[0] == path and same_content(p.text, content["text"])
+            for p in self.result.pages)
+        if key in self.page_data or near_copy or (content["text"] and digest in self._hashes):
             self.result.skipped["duplicate_page"] += 1
         elif len(self.page_data) < self.max_pages:
             self.visited.add(key)
             self._hashes.add(digest)
+            self._placeholder_pages += bool(placeholders)
             self.page_data[key] = data
             self.result.pages.append(PageRecord(
                 url=url, key=key, page_type=classify_page(url)[0], depth=depth,
@@ -351,8 +374,10 @@ class SafeCrawler(AsyncCrawler):
                 outgoing_links=data["outgoing_links"], image_urls=data["image_urls"],
                 content_hash=digest, **content,
             ))
+        anchors = link_texts(response.body, url)
         for link in data["outgoing_links"]:
-            await self._enqueue(link, depth + 1, "company_website")
+            await self._enqueue(link, depth + 1, "company_website",
+                                anchor=anchors.get(link, ""))
 
     async def _visit(self, url: str, depth: int, source_type: str) -> None:
         try:
@@ -400,6 +425,46 @@ class SafeCrawler(AsyncCrawler):
         await self._store(response, 0, "company_website")
         return True
 
+    async def _discover_sitemaps(self) -> None:
+        """Find important pages that no collected link points to. Sitemaps are
+        fetched with the same address, scope and robots.txt rules as pages."""
+        start = URL(self.result.resolved_url)
+        try:
+            rules = await self._robots_for(start)
+        except FetchError:
+            return
+        waiting = [*rules.sitemaps[:2], str(start.origin().with_path("/sitemap.xml"))]
+        seen: set[str] = set()
+        found: list[str] = []
+        while waiting and len(seen) < MAX_SITEMAPS:
+            address = waiting.pop(0)
+            if address in seen or address.endswith(".gz"):
+                continue
+            seen.add(address)
+            try:
+                reply = await self._request(
+                    address, scope=self.allowed_hosts, robots=True, html_only=False)
+            except FetchError:
+                continue   # a missing sitemap is normal, not a failed page
+            locations = sitemap_locations(reply.body)
+            if "<sitemapindex" in reply.body[:2000].lower():
+                waiting += locations[:MAX_SITEMAPS]
+            else:
+                found += locations
+        per_type: Counter = Counter()
+        added = 0
+        # Short addresses first: "/about" before "/products/item-9213".
+        for address in sorted(dict.fromkeys(found), key=lambda u: (u.count("/"), len(u))):
+            page_type = classify_page(address)[0]
+            if (page_type not in SITEMAP_TYPES or added >= MAX_SITEMAP_LINKS
+                    or per_type[page_type] >= MAX_SITEMAP_PER_TYPE):
+                continue
+            before = len(self._queue)
+            await self._enqueue(address, 1, "company_website")
+            if len(self._queue) > before:
+                per_type[page_type] += 1
+                added += 1
+
     async def _drain(self) -> None:
         running: set[asyncio.Task] = set()
         attempts = 1
@@ -437,6 +502,10 @@ class SafeCrawler(AsyncCrawler):
                 f"{blocked} request(s) were refused or unavailable. "
                 "The site may block automated visitors; BizLens does not bypass this."
             )
+        if self._placeholder_pages:
+            result.warnings.append(
+                f"{self._placeholder_pages} page(s) showed loading placeholders. Content "
+                "that needs JavaScript is missing from this research.")
         thin = sum(1 for p in result.pages if len(p.text) < THIN_TEXT_CHARS)
         if result.pages and thin * 2 >= len(result.pages):
             result.warnings.append(
@@ -455,6 +524,8 @@ class SafeCrawler(AsyncCrawler):
         try:
             async with asyncio.timeout(self.max_seconds):
                 if await self._start():
+                    if self.max_pages > 1:
+                        await self._discover_sitemaps()
                     await self._drain()
         except TimeoutError:
             timed_out = True

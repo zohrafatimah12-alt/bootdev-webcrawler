@@ -1,27 +1,34 @@
 {% macro badge(c) %}<span class="badge v-{{ c|verification }}">{{ c|verification|state_label }}</span>{% if c|verification == 'unverified' or c|verification == 'verified' %}<span class="kind">{{ c.label|status_label }}</span>{% endif %}{% endmacro %}
 {% macro tag(key, text) %}<span class="badge v-{{ key }}">{{ text }}</span>{% endmacro %}
 
-{% macro quote(item) %}
+{# Evidence: the source's own words, kept visually apart from AI statements. #}
+{% macro quote(item, code='') %}
 <figure class="quote">
+  <div class="quote-head"><b>Source excerpt</b>{% if code %}<span>Evidence {{ code }}</span>{% endif %}</div>
   <blockquote>“{{ item.excerpt }}”</blockquote>
-  <figcaption>
-    <span>{{ item.source_name }}</span>
-    {% if item.url|safe_url %}<a href="{{ item.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ item.url }} ↗</a>{% else %}{{ item.url }}{% endif %}
-    <span>{{ item.source_type.replace('_', ' ') }} · accessed {{ item.accessed_at[:10] }}</span>
-  </figcaption>
+  <figcaption><dl style="display:contents">
+    <dt>Page</dt><dd>{{ item.source_name }}</dd>
+    <dt>Link</dt><dd>{% if item.url|safe_url %}<a href="{{ item.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ item.url }} ↗</a>{% else %}{{ item.url }}{% endif %}</dd>
+    <dt>Collected</dt><dd>{{ item.accessed_at[:10] }}</dd>
+    <dt>Type</dt><dd>{{ item.source_type.replace('_', ' ') }}</dd>
+  </dl></figcaption>
 </figure>
 {% endmacro %}
 
+{# One finding is one filed document. #}
 {% macro claim_card(c, csrf, back, history=None) %}
 <article class="claim edge-{{ c|verification }}" id="claim-{{ c.id }}">
-  <div class="claim-top"><div>{{ badge(c) }}</div><span class="claim-id">FILE #{{ c.id }}</span></div>
+  <header class="doc-head"><span class="doc-title">{{ c.section|section_name }}</span><span class="claim-id">File №{{ "%03d"|format(c.id) }}</span></header>
+  <div class="claim-top">{{ badge(c) }}</div>
   {% if c.product %}<p class="eyebrow">{{ c.product }}</p>{% endif %}
   <p class="statement">{{ c.statement }}</p>
   {% if c.review_note %}<p class="note">Why it was flagged: {{ c.review_note }}</p>{% endif %}
   {% if c.evidence %}
-  <details><summary>{{ c.evidence|length }} source quote{{ 's' if c.evidence|length != 1 }}</summary>
-    {% for item in c.evidence %}{{ quote(item) }}{% endfor %}
+  <p class="doc-ref">Source: {{ c.evidence[0].url.split('//')[-1] }} · collected {{ c.evidence[0].accessed_at[:10] }}{% if c.evidence|length > 1 %} · and {{ c.evidence|length - 1 }} more{% endif %}</p>
+  <details><summary>Open evidence: {{ c.evidence|length }} source quote{{ 's' if c.evidence|length != 1 }}</summary>
+    {% for item in c.evidence %}{{ quote(item, 'E' ~ c.id ~ '.' ~ loop.index) }}{% endfor %}
   </details>
+  {% elif c.basis_claims %}<p class="doc-ref">No direct quote: reasoned from other filed statements.</p>
   {% endif %}
   {% if c.basis_claims %}
   <details><summary>Reasoned from {{ c.basis_claims|length }} claim{{ 's' if c.basis_claims|length != 1 }}</summary>
@@ -36,7 +43,7 @@
   </ol></details>
   {% endif %}
   {% if csrf %}
-  <details class="review-box" {% if c|verification == 'needs_review' %}open{% endif %}><summary>Review this statement</summary>
+  <details class="review-box" {% if c|verification == 'needs_review' %}open{% endif %}><summary>Review statement</summary>
     <form class="review" method="post" action="/review" data-once>
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="claim" value="{{ c.id }}"><input type="hidden" name="back" value="{{ back }}">
       <p>Read the quotes first. Verify only if they actually support the whole statement.</p>
@@ -52,15 +59,29 @@
 </article>
 {% endmacro %}
 
+{# A field with research is an archive folder. A gap is an empty slip. #}
 {% macro field(f, wanted, csrf, back) %}
 {% set claims = f.claims if not wanted else f.claims|selectattr_status(wanted) %}
-{% if claims or not wanted %}
-<section class="card field" id="field-{{ f.section|replace(':','-')|replace(' ','-') }}">
-  <h3>{{ f.title }}</h3>
+{% set key = f.section.split(':')[-1] %}
+{% set tone = 'red' if key in ['partners','suppliers','revenue_stream','pricing','problems_solved','weaknesses','threats','risks','limitations'] else 'yellow' if key in ['channels','customer_group','users','target_customers','opportunities','growth'] else 'charcoal' if key in ['operations','cost_driver','role','category','geographic_presence'] else 'cobalt' %}
+{% if claims %}
+<section class="field folder" data-tone="{{ tone }}" id="field-{{ f.section|replace(':','-')|replace(' ','-') }}">
+  <div class="folder-tab"><h3>{{ f.title }}</h3></div>
+  <p class="folder-count">{{ claims|length }} document{{ 's' if claims|length != 1 }} on file</p>
   {% for c in claims %}{{ claim_card(c, csrf, back) }}{% endfor %}
-  {% if not claims %}<p class="empty empty-{{ f.state }}">{{ f.message }}</p>{% endif %}
+</section>
+{% elif not wanted %}
+<section class="field slip state-{{ f.state }}" id="field-{{ f.section|replace(':','-')|replace(' ','-') }}">
+  <p class="slip-label">No document on file</p>
+  <h3>{{ f.title }}</h3>
+  <p class="empty empty-{{ f.state }}">{{ f.message }}</p>
 </section>
 {% endif %}
+{% endmacro %}
+
+{# Filed folders first, then the gaps. #}
+{% macro field_grid(fields, wanted, csrf, back) %}
+<div class="grid">{% for f in fields if f.state == 'found' %}{{ field(f, wanted, csrf, back) }}{% endfor %}{% for f in fields if f.state != 'found' %}{{ field(f, wanted, csrf, back) }}{% endfor %}</div>
 {% endmacro %}
 
 {% macro filter_bar(filters, wanted, base) %}

@@ -2,6 +2,7 @@
 
 import json
 import re
+from html import unescape
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup, Comment
@@ -22,26 +23,33 @@ BLOCK_TAGS = (
 ).split()
 
 # (type, priority, words). Lower priority is crawled first. Order matters.
+# Words are compared with "_" read as "-".
 PAGE_TYPES = (
-    ("legal", 8, {"privacy", "terms", "legal", "cookies", "cookie-policy", "privacy-policy", "disclaimer"}),
-    ("careers", 6, {"careers", "career", "jobs", "hiring"}),
-    ("blog", 7, {"blog", "blogs", "articles", "stories"}),
+    ("legal", 8, {"privacy", "terms", "legal", "cookies", "cookie-policy", "privacy-policy",
+                  "terms-of-service", "terms-of-use", "terms-and-conditions", "tos",
+                  "disclaimer", "acceptable-use"}),
+    ("careers", 6, {"careers", "career", "jobs", "hiring", "culture", "life-at"}),
+    ("blog", 7, {"blog", "blogs", "articles"}),
     ("investors", 2, {"investors", "investor", "investor-relations", "ir", "annual-report", "annual-reports", "financials", "shareholders"}),
-    ("about", 0, {"about", "about-us", "aboutus", "company", "who-we-are", "our-story", "mission", "overview"}),
-    ("pricing", 1, {"pricing", "plans", "price", "prices", "fees"}),
-    ("products", 1, {"products", "product", "services", "service", "solutions", "features", "platform", "offerings", "courses", "course"}),
-    ("partners", 2, {"partners", "partner", "partnerships", "business", "how-it-works", "for-business", "customers", "merchants", "sellers"}),
-    ("press", 4, {"press", "news", "newsroom", "media"}),
+    ("about", 0, {"about", "about-us", "aboutus", "company", "who-we-are", "our-story", "story", "mission", "overview"}),
+    ("pricing", 1, {"pricing", "plans", "price", "prices", "fees", "subscription", "subscriptions", "membership"}),
+    ("products", 1, {"products", "product", "services", "service", "features", "platform", "offerings", "courses", "course", "catalog", "paths", "learning-paths", "collections", "programs", "certifications"}),
+    ("solutions", 2, {"solutions", "solution", "industries", "industry", "use-cases", "usecases", "customers", "customer-stories", "case-studies", "for-teams", "enterprise", "education"}),
+    ("partners", 2, {"partners", "partner", "partnerships", "integrations", "business", "business-model", "how-it-works", "merchants", "sellers", "for-partners", "for-business"}),
+    ("press", 4, {"press", "news", "newsroom", "media", "stories"}),
     ("contact", 5, {"contact", "contact-us", "locations", "offices"}),
 )
 DEFAULT_PRIORITY = 5
 
 SKIP_SEGMENTS = {
     "login", "log-in", "signin", "sign-in", "signup", "sign-up", "register",
+    "users-sign-in", "join",
     "logout", "log-out", "signout", "account", "my-account", "cart", "basket",
     "checkout", "auth", "oauth", "password", "forgot-password",
     "reset-password", "wishlist", "search", "wp-admin", "wp-login.php",
 }
+ICON_CLASSES = re.compile(r"material-(icons|symbols)|google-material|(^|\s)fa-(solid|regular|brands)")
+PLACEHOLDER_LINES = {"loading...", "loading…", "no results found."}
 # Individual people's profiles are not company research.
 PROFILE_SEGMENTS = {"u", "user", "profile", "profiles"}
 SKIP_EXTENSIONS = (
@@ -72,7 +80,8 @@ def page_key(url: str) -> str:
 
 
 def _path_segments(url: str) -> list[str]:
-    return [segment for segment in urlsplit(url).path.lower().split("/") if segment]
+    return [segment.replace("_", "-")
+            for segment in urlsplit(url).path.lower().split("/") if segment]
 
 
 def skip_reason(url: str) -> str | None:
@@ -95,6 +104,39 @@ def classify_page(url: str) -> tuple[str, int]:
         if any(segment in words for segment in segments):
             return page_type, priority
     return "other", DEFAULT_PRIORITY
+
+
+def classify_link(url: str, anchor: str = "") -> tuple[str, int]:
+    """Use the link's own words when the address says nothing ("/p/123")."""
+    found = classify_page(url)
+    words = re.sub(r"[^a-z]+", "-", anchor.lower()).strip("-")
+    if found[0] == "other" and words and len(words) <= 30:
+        for page_type, priority, keys in PAGE_TYPES:
+            if words in keys:
+                return page_type, priority
+    return found
+
+
+def link_texts(html: str, base_url: str) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for tag in BeautifulSoup(html, "html.parser").find_all("a", href=True):
+        try:
+            address = urljoin(base_url, tag["href"].strip())
+        except ValueError:
+            continue
+        found.setdefault(address, tag.get_text(" ", strip=True))
+    return found
+
+
+def sitemap_locations(xml: str) -> list[str]:
+    """Addresses listed in a sitemap. Read with a pattern: no XML entities run."""
+    return [unescape(value) for value in re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", xml)]
+
+
+def same_content(first: str, second: str) -> bool:
+    """True when two pages share nearly all their text lines."""
+    a, b = set(first.split("\n")), set(second.split("\n"))
+    return bool(a and b) and len(a & b) / len(a | b) >= 0.8
 
 
 def safe_links(html: str, base_url: str) -> list[str]:
@@ -146,6 +188,9 @@ def extract_content(html: str) -> dict:
         tag.extract()
     for tag in body.find_all(attrs={"hidden": True}):
         tag.extract()
+    # Icon fonts spell their glyph names as text ("check", "navigate_next").
+    for tag in body.find_all(class_=ICON_CLASSES):
+        tag.extract()
     for comment in body.find_all(string=lambda s: isinstance(s, Comment)):
         comment.extract()
     # Mark block boundaries so inline tags don't split words or sentences.
@@ -153,7 +198,9 @@ def extract_content(html: str) -> dict:
         tag.insert_before("\x00")
         tag.insert_after("\x00")
     lines = (" ".join(chunk.split()) for chunk in body.get_text().split("\x00"))
-    text = "\n".join(line for line in lines if line)
+    kept = [line for line in lines if line]
+    placeholders = sum(line.lower() in PLACEHOLDER_LINES for line in kept)
+    text = "\n".join(line for line in kept if line.lower() not in PLACEHOLDER_LINES)
 
     return {
         "title": title,
@@ -161,4 +208,5 @@ def extract_content(html: str) -> dict:
         "text": text[:MAX_TEXT_CHARS],
         "text_truncated": len(text) > MAX_TEXT_CHARS,
         "json_ld": json_ld,
+        "placeholders": placeholders,
     }

@@ -188,6 +188,8 @@ Known limits:
 ## Known limitations
 
 - **No live Gemini request has been made with the Phase 4, 6 or 8 prompts.**
+  (True when written. The user has since run one live Phase 8 profile analysis;
+  see the last section.)
   Gemini's acceptance of them, quality and token use are unverified.
 - The saved Boot.dev report predates business model, features, categories, SWOT
   and insights. SWOT/insights need 3 usable statements; it has 2, until the
@@ -209,3 +211,34 @@ Known limits:
 
 - Await the user's review. Do not commit, push or deploy without being asked.
 - A live Gemini test (up to 3 requests per company) needs separate approval.
+
+## Research quality and archive redesign (2026-11-30, uncommitted on `29e6a43`)
+
+The user ran a live analysis of skills.google (prompt `phase8-profile-1`), which
+Gemini accepted: 7 statements accepted, 3 rejected.
+
+Causes of thin results found in that saved data:
+terms of service (not recognised because of "_") was about half the text sent;
+login pages and listing variants used collection slots; catalog, paths,
+subscriptions and collections had no page type; no sitemap discovery; page
+descriptions were never sent; short quotes such as "No cost" were rejected; the
+model proposed only 9 items; the site shows loading placeholders (JavaScript).
+
+Fixed (prompt `phase8-profile-2`): "_" addresses, new page types and link-text
+hints, sitemap discovery (same safety rules), crowding and near-copy limits,
+icon/placeholder cleanup and a JavaScript warning, page descriptions sent and
+quotable, whole-line two-word quotes (marked Needs review), "No cost" as a
+price, a more thorough prompt.
+
+Measured offline: replaying the saved reply gives 8 accepted, 2 rejected; the
+terms of service is no longer sent. One live crawl of skills.google saved 6
+pages with about 9,000 characters to send: **JavaScript content is still
+missing**. The new prompt has **not** been tried against Gemini.
+
+Not done: the user's research-quality brief was cut off after the page list, so
+any later items are unknown. JavaScript rendering and PDF reading are not built.
+
+Redesign: see CLAUDE.md. Overview now opens with a company brief.
+Tests: 244 passed offline, 0 failed, 0 skipped. Browser (headless Chrome, copy of
+data): 29 pages at 360-1920px without overflow; no measured contrast failures
+(text over gradients not measured); interactions passed; no console messages.
