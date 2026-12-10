@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "macros.html" as m %}
+{% extends "base.html" %}{% import "macros.html" as m with context %}
 {% block heading %}Version {{ old.version.number }} → version {{ new.version.number }}{% endblock %}
 {% block content %}
 <p class="banner">This compares saved text. “Changed” pairs similar statements in the same section; it does not judge whether their meaning changed. A missing statement may mean the new analysis did not report it.</p>

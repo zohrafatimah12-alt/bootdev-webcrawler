@@ -126,6 +126,8 @@ class JobManager:
         self.jobs: dict[int, Job] = {}
         self._ids = itertools.count(1)
         self._starts: dict[str, list[float]] = {kind: [] for kind in LIMITS}
+        self.limits: dict[str, int] = {}   # overrides of LIMITS (public mode)
+        self.on_change = None          # called after every job (saving copies)
 
     @property
     def active(self) -> Job | None:
@@ -136,8 +138,10 @@ class JobManager:
             raise JobBusy(f"Wait for the current job to finish: {self.active.title}")
         now = time.monotonic()
         recent = [t for t in self._starts[kind] if now - t < HOUR]
-        if len(recent) >= LIMITS[kind]:
-            raise JobBusy(f"Hourly limit reached ({LIMITS[kind]} {kind} jobs). Try again later.")
+        limit = self.limits.get(kind, LIMITS[kind])
+        if len(recent) >= limit:
+            raise JobBusy(f"Hourly limit reached ({limit} {kind} jobs). "
+                          "Try again later.")
         self._starts[kind] = [*recent, now]
         job = Job(next(self._ids), kind, title)
         self.jobs[job.id] = job
@@ -155,6 +159,13 @@ class JobManager:
             log.error("could not record job %s: %s", job.id, type(error).__name__)
 
     async def _guard(self, job: Job, work) -> None:
+        try:
+            await self._attempt(job, work)
+        finally:
+            if self.on_change:
+                self.on_change()
+
+    async def _attempt(self, job: Job, work) -> None:
         try:
             await work(job)
         except asyncio.CancelledError:

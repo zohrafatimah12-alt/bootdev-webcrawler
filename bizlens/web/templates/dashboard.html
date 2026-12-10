@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "macros.html" as m %}
+{% extends "base.html" %}{% import "macros.html" as m with context %}
 {% block title %}Workspace{% endblock %}
 {% block content %}
 <section class="intro">
@@ -15,8 +15,8 @@
       <button class="btn" type="submit">Collect website</button>
     </div>
     <details><summary>Collection options</summary>
-      <label>Maximum pages <input name="max_pages" type="number" min="1" max="{{ max_pages }}" value="20"></label>
-      <label>Other official pages, one per line (up to 5)<textarea name="extra" rows="3" placeholder="https://investors.example.com"></textarea></label>
+      <label>Maximum pages <input name="max_pages" type="number" min="1" max="{{ max_pages }}" value="{{ [20, max_pages]|min }}"></label>
+      <label>Other official pages, one per line (up to {{ max_extra }})<textarea name="extra" rows="3" placeholder="https://investors.example.com"></textarea></label>
     </details>
     <p class="muted">Collection follows robots.txt. Some websites refuse automated visitors; BizLens does not get around that.</p>
   </form>

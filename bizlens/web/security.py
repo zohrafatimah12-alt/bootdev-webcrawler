@@ -13,6 +13,9 @@ from aiohttp import web
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 CSRF_KEY = web.AppKey("csrf_token", str)
+# Public mode replaces the local names with its one public host name.
+HOSTS_KEY = web.AppKey("allowed_hosts", frozenset)
+HTTPS_KEY = web.AppKey("https_only", bool)
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; "
@@ -33,8 +36,9 @@ async def protect(request: web.Request, handler):
         host = urlsplit(f"//{request.host}").hostname
     except ValueError:
         host = None
-    if host not in LOCAL_HOSTS:
-        raise web.HTTPForbidden(text="BizLens only answers on this computer.")
+    allowed = request.app.get(HOSTS_KEY, LOCAL_HOSTS)
+    if host not in allowed and not (request.path == "/healthz" and request.method == "GET"):
+        raise web.HTTPForbidden(text="BizLens does not answer on this host name.")
     if request.method not in ("GET", "HEAD"):
         origin = request.headers.get("Origin")
         if origin and urlsplit(origin).netloc != request.host:
@@ -60,3 +64,5 @@ async def add_security_headers(request: web.Request, response: web.StreamRespons
     response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
     # Always revalidate so changes show up on refresh.
     response.headers.setdefault("Cache-Control", "no-cache")
+    if request.app.get(HTTPS_KEY):
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"

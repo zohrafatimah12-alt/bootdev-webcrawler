@@ -242,3 +242,11 @@ Redesign: see CLAUDE.md. Overview now opens with a company brief.
 Tests: 244 passed offline, 0 failed, 0 skipped. Browser (headless Chrome, copy of
 data): 29 pages at 360-1920px without overflow; no measured contrast failures
 (text over gradients not measured); interactions passed; no console messages.
+
+## Public mode and Turso snapshots (2026-12-10, local only)
+
+Approved by the user: Turso Free, local commit, public mode; no push or deploy yet.
+Built: owner sign-in and visitor limits (`web/public.py`), Turso snapshot storage
+(`turso.py`, `web/persist.py`), `dbtool turso-*` commands, `render.yaml`.
+Tested only against a fake Turso in memory and a local public-mode process. No
+Turso or Render account has been used; nothing has been pushed or deployed.

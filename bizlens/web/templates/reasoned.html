@@ -1,10 +1,10 @@
-{% import "macros.html" as m %}
+{% import "macros.html" as m with context %}
 {% set data = report[kind] %}
 {% set back = '/c/' ~ (report.company.domain|urlencode) ~ '/' ~ kind ~ '?' ~ scope %}
 {% if not data.analysis %}
 <div class="card blank"><span class="blank-mark" aria-hidden="true"></span><h2>Not analyzed yet</h2>
   <p>This step reasons only from reviewed claims. {{ report.usable_claims }} of the 3 needed are available{% if report.usable_claims < 3 %}. Review flagged claims on the Evidence page, or run a new company analysis{% endif %}.</p>
-  <a class="btn" href="/c/{{ report.company.domain|urlencode }}/analyze?step={{ kind }}&amp;{{ scope }}">Preview {{ 'SWOT' if kind == 'swot' else 'insights' }} request</a></div>
+  {% if owner %}<a class="btn" href="/c/{{ report.company.domain|urlencode }}/analyze?step={{ kind }}&amp;{{ scope }}">Preview {{ 'SWOT' if kind == 'swot' else 'insights' }} request</a>{% endif %}</div>
 {% else %}
 {% if data.stale %}<p class="banner banner-warn">Out of date: the company analysis changed after this was made.</p>{% endif %}
 {% endif %}

@@ -332,6 +332,9 @@ pre { max-height: 380px; margin: 8px 0 14px; padding: 16px; overflow: auto; back
 .rejected .muted { color: var(--ink-soft); }
 .banner { display: block; padding: 11px 16px 11px 20px; border-left: 8px solid var(--cobalt); background: var(--charcoal-2); overflow-wrap: anywhere; }
 .banner-warn { border-color: var(--yellow); }
+.public-bar { margin-bottom: 18px; }
+.inline-form { display: inline; }
+.link-button { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
 .banner-live { display: flex; gap: 10px; align-items: center; text-decoration: none; }
 .pulse { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--yellow); animation: pulse 1.2s infinite; }
 @keyframes pulse { 50% { opacity: .3; } }

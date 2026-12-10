@@ -42,7 +42,7 @@
     {% for e in history %}<li><time>{{ e.created_at[:16].replace('T',' ') }}</time> {{ {'approved':'Verified by you','rejected':'Rejected by you'}.get(e.decision, 'Decision cleared') }}{% if e.note %} — {{ e.note }}{% endif %}</li>{% endfor %}
   </ol></details>
   {% endif %}
-  {% if csrf %}
+  {% if csrf and owner %}
   <details class="review-box" {% if c|verification == 'needs_review' %}open{% endif %}><summary>Review statement</summary>
     <form class="review" method="post" action="/review" data-once>
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="claim" value="{{ c.id }}"><input type="hidden" name="back" value="{{ back }}">

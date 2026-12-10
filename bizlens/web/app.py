@@ -1,4 +1,5 @@
-"""BizLens AI web app (aiohttp + Jinja2). Local, single-user."""
+"""BizLens AI web app (aiohttp + Jinja2). Local and single-user, or a public
+demo with an owner sign-in when BIZLENS_PUBLIC_HOST is set (see web/public.py)."""
 
 import argparse
 import hashlib
@@ -15,7 +16,7 @@ import plotly
 from aiohttp import web
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from bizlens import charts, compare, db, export, research
+from bizlens import charts, compare, db, export, research, turso
 from bizlens.analysis import competitors, service
 from bizlens.analysis.gemini import (
     ALLOWED_FREE_MODELS,
@@ -28,8 +29,19 @@ from bizlens.analyze import make_provider
 from bizlens.config import ENV_FILE, load_settings
 from bizlens.safety import FetchError, SafetyPolicy, validate_url
 from bizlens.web.jobs import JobBusy, JobManager, mark_interrupted
+from bizlens.web.persist import Persister
+from bizlens.web.public import (
+    OWNER_COOKIE,
+    SESSION_SECONDS,
+    PublicConfig,
+    RateLimiter,
+    client_ip,
+    gemini_requests_last_day,
+)
 from bizlens.web.security import (
     CSRF_KEY,
+    HOSTS_KEY,
+    HTTPS_KEY,
     LOCAL_HOSTS,
     add_security_headers,
     new_token,
@@ -47,6 +59,12 @@ JOBS_KEY = web.AppKey("jobs", JobManager)
 TEMPLATES_KEY = web.AppKey("templates", Environment)
 SETTINGS_KEY = web.AppKey("settings_loader", object)
 NONCES_KEY = web.AppKey("send_nonces", dict)
+PUBLIC_KEY = web.AppKey("public", object)          # PublicConfig or None
+LIMITER_KEY = web.AppKey("limiter", RateLimiter)
+PERSIST_KEY = web.AppKey("persist", Persister)
+JOB_IPS_KEY = web.AppKey("job_ips", dict)
+# Changes that only the owner may make in public mode.
+OWNER_ONLY_POST = ("/review", "/analyze", "/competitors", "/competitors/status")
 MAX_NONCES = 200
 EVIDENCE_PAGE_SIZE = 25
 log = logging.getLogger("bizlens.web")
@@ -105,8 +123,16 @@ def connect(request: web.Request):
 def render(request: web.Request, name: str, status: int = 200, **context) -> web.Response:
     html = request.app[TEMPLATES_KEY].get_template(name).render(
         csrf=request.app[CSRF_KEY], path=request.path, sections=SECTIONS, dict=dict,
-        active_job=request.app[JOBS_KEY].active, **context)
+        active_job=request.app[JOBS_KEY].active, owner=is_owner(request),
+        public=request.app[PUBLIC_KEY], saving_paused=request.app[PERSIST_KEY].paused,
+        **context)
     return web.Response(text=html, content_type="text/html", status=status)
+
+
+def is_owner(request: web.Request) -> bool:
+    """Locally there is one user, the owner. In public mode, a signed-in owner."""
+    config = request.app[PUBLIC_KEY]
+    return config is None or config.session_valid(request.cookies.get(OWNER_COOKIE))
 
 
 def message_page(request, title: str, message: str, status: int = 400,
@@ -191,7 +217,7 @@ async def dashboard(request):
             "since": query["since"], "until": query["until"]}),
         total=len(everything), totals=totals, attempts=attempts, query=query,
         industries=sorted({i for c in everything for i in c["industry"]}),
-        prefill=request.query.get("url", "")[:500], max_pages=MAX_PAGES)
+        prefill=request.query.get("url", "")[:500], **collection_limits(request))
 
 
 async def company_page(request):
@@ -371,7 +397,31 @@ async def settings_page(request):
         confirmed=settings.free_tier_confirmed, model=model,
         model_allowed=model in ALLOWED_FREE_MODELS, allowed=ALLOWED_FREE_MODELS,
         checked=FREE_TIER_CHECKED, env_path=str(ENV_FILE),
-        db_path=str(request.app[DB_KEY]))
+        db_path=str(request.app[DB_KEY]), storage=storage_status(request),
+        gemini_today=gemini_today(request))
+
+
+def storage_status(request) -> dict:
+    persister = request.app[PERSIST_KEY]
+    if not persister.enabled:
+        return {"kind": "local"}
+    return {"kind": "turso", "paused": persister.paused,
+            "last": persister.last_message or "No change saved since this start."}
+
+
+def gemini_today(request) -> int:
+    connection = connect(request)
+    try:
+        return gemini_requests_last_day(connection)
+    finally:
+        connection.close()
+
+
+def collection_limits(request) -> dict:
+    config = request.app[PUBLIC_KEY]
+    if config is None or is_owner(request):
+        return {"max_pages": MAX_PAGES, "max_extra": MAX_EXTRA_URLS}
+    return {"max_pages": config.max_pages, "max_extra": config.max_extra_urls}
 
 
 # ---- collection and analysis ---------------------------------------------
@@ -382,11 +432,12 @@ async def start_collection(request):
     extras = [line.strip() for line in text_field(form, "extra", 4000).splitlines()
               if line.strip()]
     max_pages = integer(form.get("max_pages"), 20)
+    limits = collection_limits(request)
     if not url:
         return message_page(request, "Address needed", "Enter a company website address.")
-    if len(extras) > MAX_EXTRA_URLS:
+    if len(extras) > limits["max_extra"]:
         return message_page(request, "Too many addresses",
-                            f"Add at most {MAX_EXTRA_URLS} extra pages.")
+                            f"Add at most {limits['max_extra']} extra pages.")
     policy = request.app[JOBS_KEY].collector_options.get("policy") or SafetyPolicy()
     for address in [url, *extras]:
         try:
@@ -395,11 +446,23 @@ async def start_collection(request):
             return message_page(
                 request, "Address not allowed",
                 f"{address} is not a public web address that BizLens can collect.")
+    config = request.app[PUBLIC_KEY]
+    if config and not is_owner(request):
+        if request.app[JOBS_KEY].active:
+            return message_page(request, "A job is running",
+                                "Wait for the current collection to finish.", 409)
+        if not request.app[LIMITER_KEY].allow(
+                f"collect:{client_ip(request)}", config.visitor_collections_per_hour, 3600):
+            return message_page(
+                request, "Limit reached",
+                f"This demo allows {config.visitor_collections_per_hour} collections "
+                "per visitor per hour. Try again later.", 429)
     try:
         job = request.app[JOBS_KEY].collect(
-            url, max(1, min(max_pages, MAX_PAGES)), extras)
+            url, max(1, min(max_pages, limits["max_pages"])), extras)
     except JobBusy as error:
         return message_page(request, "A job is running", str(error), 409)
+    request.app[JOB_IPS_KEY][job.id] = client_ip(request)
     raise web.HTTPSeeOther(f"/jobs/{job.id}")
 
 
@@ -417,6 +480,10 @@ async def job_page(request):
 
 async def job_cancel(request):
     job = find_job(request)
+    if not is_owner(request) and request.app[JOB_IPS_KEY].get(job.id) != client_ip(request):
+        return message_page(request, "Cannot cancel",
+                            "Only the visitor who started this collection can cancel it.",
+                            403, back=f"/jobs/{job.id}")
     if not request.app[JOBS_KEY].cancel(job):
         return message_page(request, "Cannot cancel",
                             "Only a running website collection can be cancelled.",
@@ -528,6 +595,12 @@ async def analyze_start(request):
     if request.app[JOBS_KEY].active:
         return message_page(request, "A job is running",
                             "Wait for it to finish. Nothing was sent.", 409, back)
+    config = request.app[PUBLIC_KEY]
+    if config is not None and gemini_today(request) >= config.gemini_per_day:
+        return message_page(
+            request, "Daily limit reached",
+            f"This server sends at most {config.gemini_per_day} Gemini requests a day. "
+            "Nothing was sent.", 429, back)
     del nonces[nonce]
     try:
         job = request.app[JOBS_KEY].analyze(domain, run_id, step)
@@ -646,7 +719,8 @@ async def error_pages(request, handler):
         raise
     except db.DatabaseError as error:
         log.error("database problem on %s", request.path)
-        return web.Response(status=503, text=f"Database problem: {error}")
+        detail = "" if request.app[PUBLIC_KEY] else f": {error}"
+        return web.Response(status=503, text=f"Database problem{detail}")
     except Exception as error:
         # The type and route only: messages could contain page or request content.
         log.error("%s on %s %s", type(error).__name__, request.method,
@@ -659,26 +733,100 @@ async def error_pages(request, handler):
     return response
 
 
+# ---- public mode: owner sign-in and saving copies ---------------------------
+
+def owner_only(request: web.Request) -> bool:
+    if request.method == "GET":
+        return request.path == "/settings"
+    return request.path == "/review" or (
+        request.path.startswith("/c/") and request.path.endswith(OWNER_ONLY_POST))
+
+
+@web.middleware
+async def public_rules(request, handler):
+    """Owner-only changes, refusing changes while saving is paused, and saving
+    a copy after every change."""
+    changes = request.method == "POST" and not request.path.startswith("/owner")
+    if owner_only(request) and not is_owner(request):
+        return message_page(request, "Owner only",
+                            "On this public demo only the owner can do this. "
+                            "Nothing was changed.", 403, back="/owner")
+    if changes and (reason := request.app[PERSIST_KEY].paused):
+        return message_page(request, "Saving is paused",
+                            f"{reason} Nothing was changed or charged.", 503)
+    try:
+        response = await handler(request)
+    except web.HTTPException as error:
+        if changes and 300 <= error.status < 400:
+            request.app[PERSIST_KEY].schedule()
+        raise
+    if changes and response.status < 400:
+        request.app[PERSIST_KEY].schedule()
+    return response
+
+
+async def owner_page(request):
+    if request.app[PUBLIC_KEY] is None:
+        raise web.HTTPSeeOther("/research")
+    return render(request, "owner.html", signed_in=is_owner(request))
+
+
+async def owner_sign_in(request):
+    config = request.app[PUBLIC_KEY]
+    if config is None:
+        raise web.HTTPSeeOther("/research")
+    limiter, ip = request.app[LIMITER_KEY], client_ip(request)
+    if not (limiter.allow(f"signin:{ip}", 5, 900) and limiter.allow("signin", 20, 3600)):
+        return message_page(request, "Too many attempts", "Try again later.", 429, "/owner")
+    form = await request.post()
+    if not config.code_matches(text_field(form, "code", 500)):
+        return message_page(request, "Not signed in", "That code is not correct.", 403, "/owner")
+    response = web.HTTPSeeOther("/research")
+    response.set_cookie(OWNER_COOKIE, config.session_value(), max_age=SESSION_SECONDS,
+                        httponly=True, secure=request.app[HTTPS_KEY], samesite="Strict",
+                        path="/")
+    raise response
+
+
+async def owner_sign_out(request):
+    response = web.HTTPSeeOther("/")
+    response.del_cookie(OWNER_COOKIE, path="/")
+    raise response
+
+
 def create_app(
     db_path: str | Path = db.DEFAULT_DB,
     *,
     provider_factory=None,
     settings_loader=load_settings,
     collector_options: dict | None = None,   # tests only
+    public: PublicConfig | None = None,
+    snapshots: turso.SnapshotStore | None = None,
+    https: bool = False,
 ) -> web.Application:
     def default_provider():
         settings = settings_loader()
         return make_provider(settings, check_model(settings.gemini_model or DEFAULT_MODEL))
 
-    app = web.Application(middlewares=[error_pages, protect],
+    app = web.Application(middlewares=[error_pages, protect, public_rules],
                           client_max_size=64 * 1024)
     app[NONCES_KEY] = {}
+    app[PUBLIC_KEY] = public
+    app[LIMITER_KEY] = RateLimiter()
+    app[JOB_IPS_KEY] = {}
+    app[HTTPS_KEY] = https
+    app[PERSIST_KEY] = Persister(snapshots, db_path)
+    if public is not None:
+        app[HOSTS_KEY] = frozenset({public.host})
     app[CSRF_KEY] = new_token()
     app[DB_KEY] = str(db_path)
     app[TEMPLATES_KEY] = templates()
     app[SETTINGS_KEY] = settings_loader
     app[JOBS_KEY] = JobManager(str(db_path), provider_factory or default_provider,
                                collector_options)
+    app[JOBS_KEY].on_change = app[PERSIST_KEY].schedule
+    if public is not None:
+        app[JOBS_KEY].limits["collect"] = public.site_collections_per_hour
 
     get, post = app.router.add_get, app.router.add_post
     get("/", landing)
@@ -686,6 +834,9 @@ def create_app(
     get("/compare", compare_page)
     get("/evidence", evidence_library)
     get("/healthz", health)
+    get("/owner", owner_page)
+    post("/owner", owner_sign_in)
+    post("/owner/sign-out", owner_sign_out)
     get("/switch", switch_company)
     get("/c/{domain}/diff", version_diff)
     post("/jobs/{job:\\d+}/cancel", job_cancel)
@@ -707,6 +858,7 @@ def create_app(
 
     async def close_jobs(application):
         await application[JOBS_KEY].close()
+        await application[PERSIST_KEY].flush()
     app.on_shutdown.append(close_jobs)
     return app
 
@@ -715,7 +867,7 @@ def main() -> None:
     environment = os.environ
     parser = argparse.ArgumentParser(description="Run the BizLens AI web app.")
     parser.add_argument("--host", default="127.0.0.1", choices=sorted(LOCAL_HOSTS),
-                        help="local addresses only: the app has no login")
+                        help="local addresses only; public hosting uses BIZLENS_PUBLIC_HOST")
     parser.add_argument("--port", type=int,
                         default=int(environment.get("BIZLENS_PORT", "8000")))
     parser.add_argument("--db", default=environment.get("BIZLENS_DB", str(db.DEFAULT_DB)))
@@ -725,8 +877,26 @@ def main() -> None:
         level=level if level in ("DEBUG", "INFO", "WARNING", "ERROR") else "INFO",
         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     # Library request logs could include page content, so keep them quiet.
-    for noisy in ("httpx", "httpx2", "httpcore", "httpcore2", "google_genai"):
+    for noisy in ("httpx", "httpx2", "httpcore", "httpcore2", "google_genai", "urllib3"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+
+    try:
+        public = PublicConfig.from_environment(environment)
+        snapshots = turso.store_from_environment(environment)
+    except (ValueError, turso.TursoError) as error:
+        sys.exit(f"Cannot start: {error}")
+    host, port = args.host, args.port
+    if public is not None:
+        # The platform's proxy reaches the app on all interfaces, on its PORT.
+        host, port = "0.0.0.0", int(environment.get("PORT", args.port))
+        if snapshots is None:
+            log.warning("Public mode without Turso: research is lost on every restart.")
+    if snapshots is not None:
+        try:
+            log.info("%s", snapshots.restore(Path(args.db)))
+        except turso.TursoError as error:
+            # Starting empty could later replace the real copy, so stop instead.
+            sys.exit(f"Cannot start: the Turso restore failed: {error}")
 
     # Upgrade (with a backup) and check before serving, so problems stop startup.
     try:
@@ -742,7 +912,8 @@ def main() -> None:
                  "See the restore guide in docs/OPERATIONS.md.")
     if interrupted := mark_interrupted(args.db):
         log.warning("%s earlier collection(s) were interrupted", interrupted)
-    web.run_app(create_app(args.db), host=args.host, port=args.port, access_log=None)
+    app = create_app(args.db, public=public, snapshots=snapshots, https=public is not None)
+    web.run_app(app, host=host, port=port, access_log=None)
 
 
 if __name__ == "__main__":

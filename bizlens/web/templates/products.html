@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "macros.html" as m %}
+{% extends "base.html" %}{% import "macros.html" as m with context %}
 {% block heading %}Products and services{% endblock %}
 {% block content %}
 {% set back = '/c/' ~ (report.company.domain|urlencode) ~ '/products?' ~ scope %}

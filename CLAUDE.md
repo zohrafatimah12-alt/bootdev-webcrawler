@@ -14,6 +14,7 @@ Current progress lives in [PROJECT_STATUS.md](PROJECT_STATUS.md). Read it first.
 uv sync                                   # install dependencies
 uv run python -m tests.run_offline        # all tests, outside network refused
 uv run -m bizlens.dbtool check|backup|restore BACKUP --to NEW
+uv run -m bizlens.dbtool turso-status|turso-pull --to NEW|turso-push FILE
 uv run main.py URL max_concurrency max_pages   # original CLI crawler -> report.json
 uv run -m bizlens.web.app                 # dashboard on http://127.0.0.1:8000
 uv run -m bizlens.web.app --port 8080     # other port
@@ -44,6 +45,7 @@ bizlens/
   collector.py                      SafeCrawler(AsyncCrawler) and CLI
   extract.py                        page text, link cleaning, page types
   db.py, schema.sql                 SQLite storage, verified backups, upgrades (schema 5)
+  turso.py                          snapshots of the database in Turso Free
   dbtool.py                         check, backup, restore (never overwrites)
   config.py                         .env settings
   analyze.py                        analysis CLI; make_provider() picks the provider
@@ -67,6 +69,7 @@ bizlens/
   web/app.py                        routes (aiohttp + Jinja2)
   web/security.py                   host check, CSRF, headers
   web/jobs.py                       one background job at a time
+  web/public.py, web/persist.py     public mode rules; saving copies to Turso
   web/templates/                    dashboard pages and export
   web/static/css/tokens.css         shared design tokens
   web/static/css/styles.css         landing page
@@ -206,8 +209,13 @@ analysis -> Pandas datasets -> web pages, Plotly charts and exports.
 
 ## Web rules (do not weaken)
 
-- Local only: loopback hosts, no login. Do not allow other `--host` values or
-  deploy without adding authentication, per-user limits and a new review.
+- Local by default: loopback hosts, no login. Public hosting only through public
+  mode (`web/public.py`): one allowed host, owner sign-in for Gemini, reviews,
+  competitors and settings; visitor and daily Gemini limits. Never loosen it.
+- Turso (`bizlens/turso.py`): snapshots of the SQLite file only. Never overwrite
+  a local file, never save over a newer snapshot, stop at the budgets or a
+  BLOCKED reply, never enable overages, never delete snapshots unless
+  `BIZLENS_SNAPSHOT_KEEP` is set. The token only goes to `*.turso.io`.
 - Keep the Host check (DNS rebinding), CSRF token plus Origin/Sec-Fetch-Site
   checks on every POST, the CSP (no inline scripts) and
   `Referrer-Policy: same-origin` (`no-referrer` breaks form Origin headers).

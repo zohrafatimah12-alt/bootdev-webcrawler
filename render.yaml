@@ -1,0 +1,32 @@
+# Render Blueprint for the BizLens AI public demo (Render Free: no card needed).
+# Secrets are marked sync: false, so Render asks for them in its dashboard.
+# They are never stored in this repository. See docs/OPERATIONS.md.
+services:
+  - type: web
+    name: bizlens-ai
+    runtime: python
+    plan: free
+    region: singapore
+    autoDeploy: false
+    buildCommand: pip install uv==0.13.10 && uv sync --frozen --no-dev
+    startCommand: uv run --frozen --no-sync python -m bizlens.web.app
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13"
+      - key: BIZLENS_DB
+        value: data/bizlens.db
+      - key: BIZLENS_PUBLIC_HOST        # for example bizlens-ai.onrender.com
+        sync: false
+      - key: BIZLENS_OWNER_CODE         # at least 24 characters, only you know it
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_FREE_TIER_CONFIRMED # yes only if billing is off for the key's project
+        sync: false
+      - key: TURSO_DATABASE_URL         # libsql://NAME-ORG.turso.io
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: TURSO_FREE_PLAN_CONFIRMED  # yes only after checking Free plan, overages off
+        sync: false

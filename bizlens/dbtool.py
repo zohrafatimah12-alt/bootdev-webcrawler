@@ -68,11 +68,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m bizlens.dbtool", description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["check", "backup", "restore"])
+    parser.add_argument("action", choices=["check", "backup", "restore", "turso-status",
+                                           "turso-pull", "turso-push"])
     parser.add_argument("source", nargs="?", help="backup file to restore")
     parser.add_argument("--db", default=str(db.DEFAULT_DB))
     parser.add_argument("--to", help="new file for a restore")
     args = parser.parse_args(argv)
+    if args.action.startswith("turso-"):
+        return turso_command(args, parser)
     try:
         if args.action == "restore":
             if not args.source or not args.to:
@@ -92,6 +95,50 @@ def main(argv: list[str] | None = None) -> int:
                 connection.close()
         return 0
     except db.DatabaseError as error:
+        print(error)
+        return 1
+
+
+
+def turso_command(args, parser) -> int:
+    """Turso snapshots: status, download to a NEW file, or upload a local file.
+
+    Reads TURSO_DATABASE_URL, TURSO_AUTH_TOKEN and TURSO_FREE_PLAN_CONFIRMED from
+    the environment (not from .env, so the key file is never mixed up with them).
+    """
+    import os
+    from bizlens import turso
+    try:
+        store = turso.store_from_environment(os.environ)
+        if store is None:
+            print("TURSO_DATABASE_URL is not set.")
+            return 1
+        if args.action == "turso-status":
+            status = store.status()
+            print(f"{status['snapshots']} snapshot(s), {status['stored_bytes']:,} bytes stored, "
+                  f"{status['rows_written_this_month']} rows written by BizLens this month.")
+            print(f"Latest: {status['latest'] or 'none'}")
+            return 0
+        if args.action == "turso-pull":
+            if not args.to:
+                parser.error("turso-pull needs --to NEW_FILE")
+            print(store.restore(Path(args.to)))   # never overwrites
+            verify(Path(args.to))
+            return 0
+        # turso-push: upload a local database as the newest snapshot.
+        path = Path(args.source or args.db)
+        version, counts = verify(path)
+        print(f"{path}: version {version}, checks passed. {counts}")
+        latest = store.latest()
+        if latest is not None:
+            print(f"Turso already has snapshot {latest['id']} from {latest['created_at']}. "
+                  "Uploading makes your file the newest; the older one is kept.")
+        if input("Type upload to continue: ").strip() != "upload":
+            print("Nothing was uploaded.")
+            return 1
+        print(store.save(path, force_new_base=True))
+        return 0
+    except (turso.TursoError, db.DatabaseError) as error:
         print(error)
         return 1
 

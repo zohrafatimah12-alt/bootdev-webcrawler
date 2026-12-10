@@ -1,6 +1,7 @@
-# BizLens AI: security audit and deployment plan (draft for approval)
+# BizLens AI: security audit and deployment plan
 
-Written 2026-12-10. Nothing has been pushed or deployed.
+Written 2026-12-10. Approved: Turso Free, local commit, public mode. Phases 1-3
+are built and tested locally (see docs/OPERATIONS.md); nothing is pushed or deployed.
 
 ## 1. Audit findings
 
