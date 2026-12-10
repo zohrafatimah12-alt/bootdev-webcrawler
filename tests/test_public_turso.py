@@ -61,16 +61,17 @@ class FakeTurso:
             return None
         if kind == "integer":
             return int(arg["value"])
-        if kind == "blob":
-            return base64.b64decode(arg["base64"])
+        if kind == "blob":     # like libsql: padding is optional on the way in
+            text = arg["base64"].rstrip("=")
+            return base64.b64decode(text + "=" * (-len(text) % 4))
         return arg["value"]
 
     @staticmethod
     def _encode(value):
         if value is None:
             return {"type": "null"}
-        if isinstance(value, bytes):
-            return {"type": "blob", "base64": base64.b64encode(value).decode()}
+        if isinstance(value, bytes):     # like libsql (STANDARD_NO_PAD): no "=" padding
+            return {"type": "blob", "base64": base64.b64encode(value).decode().rstrip("=")}
         if isinstance(value, int):
             return {"type": "integer", "value": str(value)}
         return {"type": "text", "value": str(value)}
@@ -167,6 +168,42 @@ class TestSnapshots(unittest.TestCase):
         self.assertIn("Restored snapshot", store.restore(restored))
         self.assertEqual(counts(restored), counts(self.local))
         self.assertFalse(self.fake.trust_env)
+
+    def test_multi_chunk_snapshot_survives_unpadded_base64(self):
+        # Random bytes do not compress, so this spans several 256 KiB chunks
+        # whose Base64 needs padding that Turso leaves out.
+        connection = sqlite3.connect(self.local)
+        connection.execute("CREATE TABLE filler (data BLOB)")
+        connection.execute("INSERT INTO filler VALUES (?)", (os.urandom(700_000),))
+        connection.commit()
+        connection.close()
+        self.upload_local()
+        chunks = self.fake.database.execute(
+            "SELECT length(data) FROM bizlens_file_chunks ORDER BY n").fetchall()
+        self.assertGreater(len(chunks), 2)
+        self.assertTrue(any(size % 3 for (size,) in chunks))
+        restored = self.folder / "after-restart.db"
+        self.assertIn("Restored snapshot", make_store(self.fake).restore(restored))
+        self.assertEqual(restored.read_bytes(), turso.serialize(self.local)[0])
+
+    def test_blob_values_decode_with_or_without_padding(self):
+        for size in (0, 1, 2, 3, 4, turso.CHUNK_BYTES, turso.CHUNK_BYTES + 1):
+            data = os.urandom(size)
+            padded = base64.b64encode(data).decode()
+            for text in (padded, padded.rstrip("=")):
+                with self.subTest(size=size, padded=text == padded):
+                    self.assertEqual(turso._value({"type": "blob", "base64": text}), data)
+
+    def test_malformed_blob_is_a_turso_error_and_writes_nothing(self):
+        self.upload_local()
+        original = FakeTurso._encode
+        damaged = staticmethod(lambda value: {"type": "blob", "base64": "abc!"}
+                               if isinstance(value, bytes) else original(value))
+        restored = self.folder / "never.db"
+        with mock.patch.object(FakeTurso, "_encode", damaged):
+            with self.assertRaisesRegex(turso.TursoError, "unreadable reply"):
+                make_store(self.fake).restore(restored)
+        self.assertFalse(restored.exists())
 
     def test_restore_never_overwrites_and_then_refuses_to_save(self):
         self.upload_local()

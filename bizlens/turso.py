@@ -140,7 +140,10 @@ def _value(cell: dict):
     if kind == "float":
         return float(cell["value"])
     if kind == "blob":
-        return base64.b64decode(cell.get("base64", ""))
+        # Turso sends blobs as standard Base64 without "=" padding (libsql's
+        # STANDARD_NO_PAD); Python's decoder needs it, so add it back.
+        text = cell.get("base64", "")
+        return base64.b64decode(text + "=" * (-len(text) % 4), validate=True)
     return cell.get("value")
 
 
@@ -184,7 +187,10 @@ class TursoClient:
                 error = result.get("error") or {}
                 self._raise(str(error.get("code", "error")), str(error.get("message", "")))
             data = result["response"].get("result") or {}
-            rows.append([tuple(_value(c) for c in row) for row in data.get("rows", [])])
+            try:
+                rows.append([tuple(_value(c) for c in row) for row in data.get("rows", [])])
+            except (ValueError, KeyError, TypeError):   # includes binascii.Error
+                raise TursoError("Turso sent an unreadable reply.") from None
         return rows
 
     @staticmethod
