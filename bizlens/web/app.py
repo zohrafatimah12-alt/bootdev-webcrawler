@@ -54,6 +54,7 @@ from bizlens.web.security import (
     HOSTS_KEY,
     HOPS_KEY,
     HTTPS_KEY,
+    INGRESS_KEY,
     PROXY_KEY,
     LOCAL_HOSTS,
     add_security_headers,
@@ -1025,6 +1026,7 @@ def create_app(
         app[QUOTA_KEY] = Quota(control, public.limits)
         app[HOSTS_KEY] = frozenset({public.host})
         app[HOPS_KEY] = public.forwarded_hops
+        app[INGRESS_KEY] = public.cloudflare_ingress
         app[GEO_KEY] = load_country_table(public.geoip_path)
         if public.proxy_secret:
             app[PROXY_KEY] = public
@@ -1130,7 +1132,7 @@ def main() -> None:
         if not public.proxy_secret and not public.geoip_path:
             log.warning("No country source (BIZLENS_GEOIP): AI analysis is refused "
                         "for everyone.")
-        if not public.proxy_secret and not public.forwarded_hops:
+        if not (public.proxy_secret or public.forwarded_hops or public.cloudflare_ingress):
             log.warning("BIZLENS_PROXY_HOPS is 0: visitor addresses are the socket "
                         "address, so per-visitor limits act site-wide and countries "
                         "are unknown. Set it after checking the forwarded headers.")

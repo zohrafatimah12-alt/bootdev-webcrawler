@@ -22,6 +22,7 @@ PROXIED = "bizlens_proxied"
 # How many trusted proxies append to X-Forwarded-For in front of this server
 # (public mode, no front-end proxy). 0 = trust none and use the socket address.
 HOPS_KEY = web.AppKey("forwarded_hops", int)
+INGRESS_KEY = web.AppKey("cloudflare_ingress", bool)
 # Paths any Host may fetch: platform health checks (no data, nothing changes).
 ANY_HOST_PATHS = ("/healthz", "/")
 

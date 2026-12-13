@@ -175,6 +175,16 @@ class TestReport(DiagnosticCase):
         page = await self.look(VISITOR)
         self.assertEqual({r[3] for r in cells(page, "Country table check")}, {"pass"})
 
+    async def test_boundary_conditions_are_shown_without_addresses(self):
+        page = await self.look("104.26.14.122", **{"CF-Connecting-IP": "93.184.216.34"})
+        self.assertEqual([r[1] for r in cells(page, "Cloudflare boundary check")],
+                         ["holds"] * 4)
+        self.assertEqual(fact(page, "Cloudflare check mode"), "off")
+        self.assertIn("(not used while the mode is off)", page)
+        self.assertEqual(fact(page, "Country found"), "unknown")
+        for secret in ("104.26.14.122", "93.184.216.34"):
+            self.assertNotIn(secret, page)
+
     async def test_it_changes_nothing(self):
         before = (sorted((p.name, p.stat().st_mtime_ns) for p in self.root.glob("*")),
                   self.fake.calls)

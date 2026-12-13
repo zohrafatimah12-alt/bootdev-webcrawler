@@ -285,3 +285,6 @@ Country detection on SnapDeploy (2026-12-13, not committed): unknown with
 `BIZLENS_PROXY_HOPS` 1 and 2; cause not yet known. Added the owner-only
 `/owner/network` diagnostic (no addresses shown, logged or stored). Next: deploy
 it, read what arrives, then decide the fix. AI stays off and hops stays 0.
+Audit (2026-12-13): the single forwarded entry is Cloudflare's address. Added an
+opt-in verified `CF-Connecting-IP` check (`BIZLENS_CLOUDFLARE_INGRESS`, off).
+Direct platform access cannot be ruled out; see docs/OPERATIONS.md.

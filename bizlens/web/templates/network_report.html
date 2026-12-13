@@ -3,6 +3,7 @@
 <p class="banner {{ 'banner-warn' if net.unsafe }}" role="alert">{% if net.unsafe %}<strong>Unsafe:</strong> the current setting selects the test value, so any visitor could choose their own country. Set BIZLENS_PROXY_HOPS back to 0.{% elif net.landed %}The test value arrived at {{ net.landed|join('; ') }}. It is not the selected entry.{% else %}The test value did not arrive in X-Forwarded-For (removed or replaced before the app).{% endif %}{% if net.carrying %} It still arrived in {{ net.carrying|join(' and ') }}, so visitors can write that header.{% endif %}</p>
 {% endif %}
 <dl class="facts">
+<dt>Cloudflare check mode</dt><dd>{{ 'on' if net.guarded else 'off' }}</dd>
 <dt>Hops in effect</dt><dd>{{ net.hops }}</dd>
 <dt>Header lines</dt><dd>{{ net.line_count }} X-Forwarded-For line(s), {{ net.entry_count }} entr(ies){% if net.truncated %} (list shortened){% endif %}</dd>
 <dt>Selected</dt><dd>{{ net.selected }}</dd>
@@ -10,6 +11,10 @@
 <dt>Country found</dt><dd>{{ net.country or 'unknown' }}</dd>
 <dt>Connecting</dt><dd>{{ net.peer_kind }}</dd>
 </dl>
+<h3>Cloudflare boundary check</h3>
+<div class="table-wrap"><table><thead><tr><th scope="col">Condition</th><th scope="col">This request</th></tr></thead>
+<tbody>{% for label, ok in net.conditions %}<tr><th scope="row">{{ label }}</th><td>{{ 'holds' if ok else 'fails' }}</td></tr>{% endfor %}</tbody></table></div>
+<p>Country this check would give: <strong>{{ net.guarded_country or 'unknown' }}</strong>{% if not net.guarded %} (not used while the mode is off){% endif %}.</p>
 <h3>X-Forwarded-For entries</h3>
 {% if net.entries %}<div class="table-wrap"><table><thead><tr><th scope="col">Line</th><th scope="col">Entry (from the right)</th><th scope="col">Type</th><th scope="col">Port</th><th scope="col">Country</th><th scope="col">Selected</th></tr></thead>
 <tbody>{% for e in net.entries %}<tr><td>{{ e.line }}</td><td>{{ e.position }}</td><td>{{ e.kind }}</td><td>{{ 'present' if e.port else 'none' }}</td><td>{{ e.country or 'unknown' }}</td><td>{{ 'yes' if e.selected else 'no' }}</td></tr>{% endfor %}</tbody></table></div>

@@ -106,6 +106,7 @@ to a workspace (there is no login to prove ownership).
 | `BIZLENS_OWNER_CODE` | Owner code (24+ characters) for `/owner`; only Settings and usage need it |
 | `BIZLENS_SECRET_KEY` | 32+ random characters, different from the owner code. Signs cookies and hashes addresses; changing it detaches every visitor from their workspace |
 | `BIZLENS_WORKSPACES` | Folder for workspace files and `control.db` |
+| `BIZLENS_CLOUDFLARE_INGRESS` | 0 (default) or 1: take the visitor address from `CF-Connecting-IP` behind the checks below. Do not combine with proxy hops or a proxy secret |
 | `BIZLENS_PROXY_HOPS` | 0 (default): forwarded headers are ignored and the socket address is the visitor. N: the Nth `X-Forwarded-For` entry from the right is the visitor (the one the outermost trusted proxy appended). Set only after the check in README "Deploy", step 5 |
 | `BIZLENS_GEOIP` | The DB-IP country table built by `python -m bizlens.geoip fetch` (the Dockerfile sets it). Missing or damaged: AI is refused for everyone |
 | `BIZLENS_PROXY_SECRET`, `BIZLENS_BACKEND_HOST` | Optional, unused by the SnapDeploy setup: a front-end proxy that sets `X-BizLens-Proxy`. Then only requests carrying it are answered and the proxy's `X-Forwarded-Host`, first `X-Forwarded-For` entry and `X-Vercel-IP-Country` are trusted |
@@ -163,6 +164,37 @@ Addresses and header values are never shown, logged or stored; it opens no
 workspace and changes nothing. It never changes which address is trusted. The
 Cloudflare ranges it uses for labelling are a copy of cloudflare.com/ips-v4 and
 ips-v6 (read 2026-12-13). Procedure: README "Deploy", step 5.
+
+**Visitor address on SnapDeploy (`BIZLENS_CLOUDFLARE_INGRESS`, default 0).**
+With `1`, `CF-Connecting-IP` is used only when the app's peer is private,
+`X-Forwarded-For` is one line holding one Cloudflare address, there is one public
+`CF-Connecting-IP` outside Cloudflare's ranges and no `CF-Worker` header
+(`bizlens/web/ingress.py`); otherwise the country is unknown and AI is refused.
+It cannot be combined with `BIZLENS_PROXY_HOPS` or `BIZLENS_PROXY_SECRET`.
+`Forwarded` and `X-Real-IP` are never read.
+
+What was verified on the live site (2026-12-13): the app's peer is private; a
+forged `X-Forwarded-For` sent through Cloudflare did not reach the app; a
+request carrying its own `CF-Connecting-IP` is refused by Cloudflare (403, error
+1000); a forged `Forwarded` header does reach the app.
+
+What was **not** verified, and cannot be from inside the app:
+
+- Direct access to the platform. SnapDeploy runs a public proxy of its own
+  (custom domains point an A record straight at it), so Cloudflare is probably
+  not the only way in. The check relies on that proxy writing the caller's real
+  address into `X-Forwarded-For` on a direct connection too, which has not been
+  tested on a direct path.
+- Other Cloudflare customers. The address ranges are shared. A Worker request to
+  another zone is documented to carry `2a06:98c0:3600::103` and `CF-Worker`, and
+  is refused; a paid Cloudflare product able to send chosen headers from those
+  ranges to the platform's address is not ruled out. Cloudflare itself advises
+  not treating visitor address headers as authentication.
+
+The result of a successful forgery is that one visitor passes the country check
+(they must still confirm age and residence); a VPN already achieves the same.
+For a cryptographically verified boundary use the existing front-end proxy mode
+(`BIZLENS_PROXY_SECRET`) instead.
 
 Pages for visitors: `/guide` (steps and a clearly labelled fictional sample that
 is never stored) and `/privacy`.
@@ -236,7 +268,7 @@ DB-IP publishes a new Lite file each month.
 
 - [ ] SnapDeploy account and a live deployment tested (tests use a fake Turso;
       the Docker image has not been built locally)
-- [ ] `BIZLENS_PROXY_HOPS` verified with the forged-header check
+- [ ] Visitor address verified with the network diagnostic (hops or Cloudflare checks)
 - [ ] Gemini terms: the EEA/CH/UK rule rests on an IP country estimate and the
       visitor's self-declaration; neither is proof of location
 - [ ] Egress is limited by the app's own address checks only (no network rules)

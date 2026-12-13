@@ -256,37 +256,20 @@ and never add a payment method, buy hours or enable overages.
    | `BIZLENS_LIMIT_GEMINI_PER_DAY` | optional, below your AI Studio daily limit (default 20) |
 
    Every other limit has a tested default (see docs/OPERATIONS.md).
-5. **Verify the forwarded address before enabling AI.** With
-   `BIZLENS_PROXY_HOPS=0` the country cannot be estimated and AI is refused for
-   everyone. Do not guess another number: look at what actually arrives.
+5. **Verify the visitor address before enabling AI.** By default the country
+   cannot be estimated and AI is refused for everyone. On SnapDeploy the hop
+   setting cannot work: `X-Forwarded-For` holds Cloudflare's address, not the
+   visitor's, so leave `BIZLENS_PROXY_HOPS=0`.
 
-   1. Keep `GEMINI_FREE_TIER_CONFIRMED=no` until every check below passes, so
-      no AI request can be sent while the country might be wrong.
-   2. Open `/owner`, sign in with the owner code, and follow **Network
-      diagnostic** (`/owner/network`). It shows how your own request arrived:
-      header lines and entries, each entry's type (internal, public,
-      Cloudflare, with a port, malformed) and country, which entry the current
-      setting selects, and whether the country table knows public test
-      addresses. It never shows, logs or stores an address.
-   3. Press **Run the forged-header test**. The page sends itself a made-up
-      documentation address, so you can see where a value written by a visitor
-      lands. Entries at or left of it cannot be trusted.
-   4. Act on what it shows:
-
-      | Finding | Meaning and action |
-      |---|---|
-      | A table check says `fail` | The country table is the problem; redeploy and check the build log |
-      | **Unsafe** banner | The setting trusts a forged value: set hops back to `0` |
-      | Your country appears on an entry to the right of the test value, with only internal or Cloudflare entries after it | A candidate: that entry's position is a hop count to verify (below) |
-      | No entry shows your country, or entries carry ports, or there are several header lines | Changing the number will not help; the code needs a change first. Leave `0` |
-
-   5. Verify a candidate N (1 to 3): set `BIZLENS_PROXY_HOPS=N`, restart, open
-      the diagnostic with no VPN. **Selected type** must be public, **Country
-      found** your own, and after the forged test there must be no Unsafe
-      banner. A Cloudflare server can be in your country, so the selected entry
-      must not be of type Cloudflare. Then repeat through a VPN in another
-      country: the country found must follow the VPN.
-   6. Only then set `GEMINI_FREE_TIER_CONFIRMED=yes`.
+   1. Keep `GEMINI_FREE_TIER_CONFIRMED=no` until every check below passes.
+   2. Open `/owner`, sign in, and follow **Network diagnostic**. Under
+      **Cloudflare boundary check** all four conditions must hold, and the
+      country it would give must be yours. Through a VPN it must follow the VPN.
+   3. Read "Visitor address on SnapDeploy" in
+      [docs/OPERATIONS.md](docs/OPERATIONS.md), including what it cannot prove.
+      If you accept that, set `BIZLENS_CLOUDFLARE_INGRESS=1` and restart.
+   4. Check again with and without a VPN: **Country found** follows you. Then
+      set `GEMINI_FREE_TIER_CONFIRMED=yes`.
 
 6. **Check the site:** `/healthz` responds; two browsers each research a
    company and cannot see each other's work; comparison, exports and limits

@@ -13,8 +13,9 @@ import re
 
 from aiohttp import web
 
+from bizlens.web import ingress
 from bizlens.web.public import PROXIED_KEY, client_ip, GEO_KEY, visitor_country
-from bizlens.web.security import HOPS_KEY
+from bizlens.web.security import HOPS_KEY, INGRESS_KEY
 
 PATH = "/owner/network"
 # A documentation address (RFC 5737): never a real visitor. The page's own test
@@ -22,18 +23,11 @@ PATH = "/owner/network"
 MARKER = "192.0.2.123"
 OTHER_HEADERS = ("CF-Connecting-IP", "X-Real-IP")
 MAX_LINES, MAX_ENTRIES = 5, 12           # keeps the page small for hostile input
-# https://www.cloudflare.com/ips-v4 and /ips-v6, read 2026-12-13. Used only to
-# describe entries here; no trust decision depends on this list.
-CLOUDFLARE = tuple(ipaddress.ip_network(n) for n in (
-    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22",
-    "141.101.64.0/18", "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20",
-    "197.234.240.0/22", "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
-    "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
-    "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32",
-    "2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32"))
-# Well-known public resolvers, to check the country table itself. None: any country.
+# Well-known public resolvers, to check the country table itself. None: any
+# country. They are anycast (served from many places), so no country is certain;
+# for the IPv6 one and 1.1.1.1 only the presence of data is checked.
 TABLE_CHECKS = (("8.8.8.8", "US"), ("8.8.4.4", "US"),
-                ("2001:4860:4860::8888", "US"), ("1.1.1.1", None))
+                ("2001:4860:4860::8888", None), ("1.1.1.1", None))
 WITH_PORT = re.compile(r"^(?:\[(?P<v6>[^\]]*)\](?::\d{1,5})?|(?P<v4>[\d.]+):\d{1,5})$")
 
 
@@ -58,7 +52,7 @@ def kind(address) -> str:
         return "malformed"
     if str(address) == MARKER:
         return "test value"
-    if any(address in network for network in CLOUDFLARE):
+    if ingress.in_cloudflare(address):
         return "Cloudflare"
     return "public" if address.is_global else "private or internal"
 
@@ -74,6 +68,8 @@ def report(request: web.Request, forged: bool = False) -> dict:
         return table.country(str(address)) if table is not None and address else ""
 
     hops = request.app.get(HOPS_KEY, 0)
+    guarded = bool(request.app.get(INGRESS_KEY))
+    verified, conditions = ingress.check(request)
     lines = [_split(v) for v in request.headers.getall("X-Forwarded-For", [])]
     first = lines[0] if lines else []
     proxied = bool(request.get(PROXIED_KEY))
@@ -84,6 +80,10 @@ def report(request: web.Request, forged: bool = False) -> dict:
     elif hops and len(first) >= hops:
         chosen = (1, hops)
         selected = f"entry {hops} from the right of header line 1"
+    elif guarded:
+        chosen = None
+        selected = ("CF-Connecting-IP, after the Cloudflare checks" if verified else
+                    "no visitor address: a Cloudflare check failed")
     else:
         chosen = None
         selected = ("the connecting address, because no proxy is trusted" if not hops else
@@ -138,4 +138,6 @@ def report(request: web.Request, forged: bool = False) -> dict:
         "unsafe": kind(chosen_address) == "test value",
         "table_loaded": table is not None, "range_count": len(table) if table else 0,
         "checks": checks,
+        "guarded": guarded, "conditions": conditions,
+        "guarded_country": country(verified),
     }

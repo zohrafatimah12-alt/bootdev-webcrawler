@@ -27,8 +27,9 @@ from dataclasses import dataclass, field
 
 from aiohttp import web
 
+from bizlens.web import ingress
 from bizlens.web.quota import Limits
-from bizlens.web.security import HOPS_KEY
+from bizlens.web.security import HOPS_KEY, INGRESS_KEY
 
 OWNER_COOKIE = "bizlens_owner"
 SESSION_SECONDS = 12 * 3600
@@ -48,6 +49,7 @@ class PublicConfig:
     backend_hosts: frozenset = field(default_factory=frozenset)
     forwarded_hops: int = 0                      # trusted proxies (BIZLENS_PROXY_HOPS)
     geoip_path: str = ""                         # country table (BIZLENS_GEOIP)
+    cloudflare_ingress: bool = False             # web/ingress.py
 
     @classmethod
     def from_environment(cls, environment=os.environ) -> "PublicConfig | None":
@@ -81,9 +83,15 @@ class PublicConfig:
         hops = environment.get("BIZLENS_PROXY_HOPS", "0").strip()
         if not hops.isdigit() or int(hops) > 3:
             raise ValueError("BIZLENS_PROXY_HOPS must be 0, 1, 2 or 3.")
+        cloudflare = environment.get("BIZLENS_CLOUDFLARE_INGRESS", "0").strip()
+        if cloudflare not in ("0", "1"):
+            raise ValueError("BIZLENS_CLOUDFLARE_INGRESS must be 0 or 1.")
+        if cloudflare == "1" and (proxy or int(hops)):
+            raise ValueError("BIZLENS_CLOUDFLARE_INGRESS=1 cannot be combined with "
+                             "BIZLENS_PROXY_HOPS or BIZLENS_PROXY_SECRET.")
         return cls(host, code, secret.encode(), Limits.from_environment(environment),
                    proxy, frozenset(backend), int(hops),
-                   environment.get("BIZLENS_GEOIP", "").strip())
+                   environment.get("BIZLENS_GEOIP", "").strip(), cloudflare == "1")
 
     def csrf_token(self) -> str:
         """Stable across restarts (free hosts sleep), so open forms keep working."""
@@ -150,12 +158,16 @@ def client_ip(request: web.Request) -> str:
     - Otherwise, with N trusted proxies (BIZLENS_PROXY_HOPS): the Nth entry from
       the right, the one the outermost trusted proxy added. Entries further left
       can be written by the visitor and are never used.
+    - With BIZLENS_CLOUDFLARE_INGRESS: CF-Connecting-IP, only when the checks in
+      web/ingress.py all hold; otherwise the socket address.
     - With no trusted proxy (the default): the socket address.
     """
     entries = [e.strip() for e in request.headers.get("X-Forwarded-For", "").split(",")]
     entries = [e for e in entries if e]
     if request.get(PROXIED_KEY) and entries:
         return entries[0][:64]
+    if request.app.get(INGRESS_KEY):
+        return ingress.check(request)[0] or request.remote or "unknown"
     hops = request.app.get(HOPS_KEY, 0)
     if hops and len(entries) >= hops:
         return entries[-hops][:64]
@@ -174,7 +186,15 @@ def visitor_country(request: web.Request) -> str:
         country = request.headers.get("X-Vercel-IP-Country", "").strip().upper()
         return country if re.fullmatch(r"[A-Z]{2}", country) else ""
     table = request.app.get(GEO_KEY)
-    return table.country(client_ip(request)) if table is not None else ""
+    if table is None:
+        return ""
+    if request.app.get(INGRESS_KEY):
+        address = ingress.check(request)[0]          # never the fallback address
+    else:
+        address = client_ip(request)
+        if ingress.in_cloudflare(ingress.address_of(address)):
+            return ""                  # an edge server is not where the visitor is
+    return table.country(address) if address else ""
 
 
 def gemini_requests_last_day(connection) -> int:
