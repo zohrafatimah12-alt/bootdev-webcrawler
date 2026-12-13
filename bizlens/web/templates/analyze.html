@@ -13,7 +13,7 @@
 <div class="form-part"><p class="mono-label">3 · Exact text</p><details><summary>Read the exact text that would be sent</summary><h3>Instructions</h3><pre tabindex="0">{{ preview.system }}</pre><h3>Content</h3><pre tabindex="0">{{ preview.prompt }}</pre></details></div>
 <div class="form-part"><p class="mono-label">4 · Privacy</p><p>Contact details and likely testimonials are filtered, but some personal names may remain. On the free tier, Google may use this content to improve its products, and people may review it.</p></div>
 <div class="declaration">
-{% if problems %}<h3>AI analysis is not available</h3><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>{% if owner %}<a class="btn btn-line" href="/settings">Open settings</a>{% endif %}
+{% if problems %}<h3>AI analysis is currently unavailable</h3><ul>{% for p in problems %}<li>{{ p }}</li>{% endfor %}</ul>{% if owner %}<a class="btn btn-line" href="/settings">Open settings</a>{% endif %}
 {% else %}
 <form method="post" action="/c/{{ report.company.domain|urlencode }}/analyze" data-once>
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="run" value="{{ report.run.id }}"><input type="hidden" name="step" value="{{ step }}"><input type="hidden" name="payload" value="{{ preview.hash }}"><input type="hidden" name="nonce" value="{{ preview.nonce }}">

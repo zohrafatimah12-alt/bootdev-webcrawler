@@ -152,8 +152,14 @@ def render(request: web.Request, name: str, status: int = 200, **context) -> web
         and not visible_job(request, request.app[JOBS_KEY].active),
         owner=is_owner(request),
         public=request.app[PUBLIC_KEY], saving_paused=request.app[PERSIST_KEY].paused,
-        **context)
+        ai_open=ai_open(request), **context)
     return web.Response(text=html, content_type="text/html", status=status)
+
+
+def ai_open(request: web.Request) -> bool:
+    """Whether this visitor could send an AI request now (setup and country).
+    Pages use it so they never suggest AI works when it does not."""
+    return not readiness(request.app[SETTINGS_KEY]()) and not region_refusal(request)
 
 
 def is_owner(request: web.Request) -> bool:
@@ -608,7 +614,7 @@ async def analyze_preview(request):
     settings = request.app[SETTINGS_KEY]()
     problems = readiness(settings)
     if problems and request.app[PUBLIC_KEY] is not None and not is_owner(request):
-        problems = ["AI analysis is not available on this server right now."]
+        problems = ["AI analysis is currently unavailable on this public demo."]
     if not problems and (reason := region_refusal(request)):
         problems = [reason]
     if preview and not problems:
@@ -643,7 +649,7 @@ async def analyze_start(request):
                                 f"{reason} Nothing was sent.", 403, back)
         if problems := readiness(request.app[SETTINGS_KEY]()):
             if public and not is_owner(request):
-                problems = ["AI analysis is not available on this server right now."]
+                problems = ["AI analysis is currently unavailable on this public demo."]
             return message_page(request, "Gemini is not set up",
                                 " ".join(problems) + " Nothing was sent.", back=back)
         if public and not is_owner(request) and already_analyzed(connection, run_id, step):

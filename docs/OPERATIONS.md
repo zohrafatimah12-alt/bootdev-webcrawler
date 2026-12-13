@@ -107,7 +107,7 @@ to a workspace (there is no login to prove ownership).
 | `BIZLENS_SECRET_KEY` | 32+ random characters, different from the owner code. Signs cookies and hashes addresses; changing it detaches every visitor from their workspace |
 | `BIZLENS_WORKSPACES` | Folder for workspace files and `control.db` |
 | `BIZLENS_CLOUDFLARE_INGRESS` | 0 (default) or 1: take the visitor address from `CF-Connecting-IP` behind the checks below. Do not combine with proxy hops or a proxy secret |
-| `BIZLENS_PROXY_HOPS` | 0 (default): forwarded headers are ignored and the socket address is the visitor. N: the Nth `X-Forwarded-For` entry from the right is the visitor (the one the outermost trusted proxy appended). Set only after the check in README "Deploy", step 5 |
+| `BIZLENS_PROXY_HOPS` | 0 (default): forwarded headers are ignored and the socket address is the visitor. N: the Nth `X-Forwarded-For` entry from the right is the visitor (the one the outermost trusted proxy appended). Set only after the check in DEPLOYMENT.md "Deploy", step 5 |
 | `BIZLENS_GEOIP` | The DB-IP country table built by `python -m bizlens.geoip fetch` (the Dockerfile sets it). Missing or damaged: AI is refused for everyone |
 | `BIZLENS_PROXY_SECRET`, `BIZLENS_BACKEND_HOST` | Optional: the signed front-end proxy (`frontend/`). With the secret set, only requests it signed are answered (plus `/` and `/healthz`). `BIZLENS_BACKEND_HOST` is this server's own host name; `BIZLENS_PUBLIC_HOST` is then the front end's host name. See "Front-end proxy" |
 | `BIZLENS_LIMIT_REQUESTS_PER_VISITOR_MINUTE`, `BIZLENS_LIMIT_REQUESTS_PER_MINUTE` | Behind the front end only: 120 and 600 |
@@ -164,7 +164,7 @@ and `Forwarded` (type and matching position only) and a country-table check.
 Addresses and header values are never shown, logged or stored; it opens no
 workspace and changes nothing. It never changes which address is trusted. The
 Cloudflare ranges it uses for labelling are a copy of cloudflare.com/ips-v4 and
-ips-v6 (read 2026-12-13). Procedure: README "Deploy", step 5.
+ips-v6 (read 2026-12-13). Procedure: DEPLOYMENT.md "Deploy", step 5.
 
 **Visitor address on SnapDeploy (`BIZLENS_CLOUDFLARE_INGRESS`, default 0).**
 With `1`, `CF-Connecting-IP` is used only when the app's peer is private,
@@ -246,7 +246,9 @@ header. The Gemini key, Turso token and owner code stay on the app only.
    sends a false `X-Vercel-IP-Country`; Vercel's documentation does not say it
    overwrites one, so this test is what shows it.
 4. Only then confirm billing is off in AI Studio and set
-   `GEMINI_FREE_TIER_CONFIRMED=yes`.
+   `GEMINI_FREE_TIER_CONFIRMED=yes`. Pages drop their "AI is unavailable"
+   notice by themselves; edit the two such sentences on the landing page
+   (`bizlens/web/static/index.html`) and the README by hand.
 
 **Limits of this setup**
 

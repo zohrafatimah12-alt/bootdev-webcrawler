@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BizLens AI | Company research you can check</title>
-  <meta name="description" content="BizLens AI is a local company research tool that links statements to quotes from public web pages.">
+  <meta name="description" content="BizLens AI is a company research tool that links statements to quotes from public web pages.">
   <link rel="icon" href="/static/img/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@112..125,400..600&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;1,6..72,300&family=IBM+Plex+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="/static/css/tokens.css">
@@ -46,9 +46,10 @@
       <form class="url-form" id="analyze" action="/research" method="get" novalidate>
         <label class="sr-only" for="company-url">Company website URL</label>
         <input id="company-url" name="url" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://example.com">
-        <button class="btn btn-accent" type="submit">Analyze <span aria-hidden="true">→</span></button>
+        <button class="btn btn-accent" type="submit">Research <span aria-hidden="true">→</span></button>
       </form>
       <p class="form-status" id="form-status" role="status">Public websites only. You confirm before anything runs.</p>
+      <p class="form-status" role="note"><strong>Hosted demo:</strong> AI analysis is currently unavailable. Collecting a website does not use AI.</p>
     </div>
 
     <div class="archive" aria-hidden="true">
@@ -120,7 +121,7 @@
 <section class="section wrap" id="compare" aria-labelledby="start-title">
   <div class="closing">
     <h2 id="start-title">Start with one company website</h2>
-    <p>Runs on your computer. Collecting a website does not call any AI service.</p>
+    <p>Collecting a website does not call any AI service. AI analysis is currently unavailable on the hosted demo.</p>
     <div class="actions"><a class="btn btn-light" href="/research">Open the workspace</a><a class="btn btn-ghost" href="/compare">Compare companies</a></div>
   </div>
 </section>

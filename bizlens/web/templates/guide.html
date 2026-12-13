@@ -9,17 +9,18 @@
   {% if public %}<li>This site runs on free hosting. After a quiet spell it sleeps: the first visit shows a wake page for about a minute or two, then BizLens opens. It may also be unavailable near the end of a month if the free running hours are used up.</li>{% endif %}
   <li>BizLens reads only public pages, follows each site's robots.txt, and does not get around blocks. Some sites cannot be read.</li>
   <li>Statements are written by AI and checked by code against quotes from the pages. A matching quote shows what a page said, not that it is true.</li>
-  {% if public %}<li>AI analysis uses Google Gemini's free tier and a small shared daily allowance. You must be 18 or older and not in the European Economic Area, Switzerland or the United Kingdom to use it.</li>{% endif %}
+  {% if public and not ai_open %}<li><strong>AI analysis is currently unavailable on this public demo.</strong> Steps marked “needs AI” cannot be done here; they work when you run BizLens on your own computer with your own free Gemini key.</li>
+  {% elif public %}<li>AI analysis uses Google Gemini's free tier and a small shared daily allowance. You must be 18 or older and not in the European Economic Area, Switzerland or the United Kingdom to use it.</li>{% endif %}
 </ul></section>
 
 <section class="card"><h2>Steps</h2>
 <ol class="steps">
   <li><strong>Collect the first company.</strong> On <a href="/research">Workspace</a>, enter its website address (for example https://example.com) and choose Collect website.{% if public %} Up to {{ public.limits.max_pages }} pages are read.{% endif %} This does not use AI.</li>
   <li><strong>Collect the second company</strong> the same way. Only one job runs at a time on the whole site, so you may need to wait a minute.</li>
-  <li><strong>Run the AI analysis</strong> for each company: open it, choose Run analysis, read the exact text that would be sent, tick the boxes and send one request. It drafts the overview, business model and products.</li>
-  <li><strong>Check the evidence.</strong> Every statement sits beside the page excerpt it came from. Mark statements verified or rejected after reading the excerpt. Nothing is verified automatically.</li>
-  <li><strong>SWOT and insights</strong> become available when at least three statements are usable. Weaknesses, opportunities, threats and risks are always labelled as hypotheses.</li>
-  <li><strong>Compare.</strong> Open <a href="/compare">Compare</a>, choose the two companies, and read them side by side. BizLens never scores or ranks companies.</li>
+  <li>{% if public and not ai_open %}<em>(Needs AI)</em> {% endif %}<strong>Run the AI analysis</strong> for each company: open it, choose Run analysis, read the exact text that would be sent, tick the boxes and send one request. It drafts the overview, business model and products.</li>
+  <li>{% if public and not ai_open %}<em>(Needs AI)</em> {% endif %}<strong>Check the evidence.</strong> Every statement sits beside the page excerpt it came from. Mark statements verified or rejected after reading the excerpt. Nothing is verified automatically.</li>
+  <li>{% if public and not ai_open %}<em>(Needs AI)</em> {% endif %}<strong>SWOT and insights</strong> become available when at least three statements are usable. Weaknesses, opportunities, threats and risks are always labelled as hypotheses.</li>
+  <li><strong>Compare.</strong> Open <a href="/compare">Compare</a>, choose the two companies, and read them side by side. BizLens never scores or ranks companies. The comparison is built from analyzed statements, so without them it shows gaps.</li>
   <li><strong>Export</strong> a report as HTML (printable to PDF), JSON or CSV from the company page or Reports.</li>
 </ol></section>
 

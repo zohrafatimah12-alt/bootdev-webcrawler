@@ -44,7 +44,8 @@
     </div>
   </aside>
   <main id="main" class="main" tabindex="-1">
-    {% if public %}<div class="banner public-bar">{% if owner %}Signed in as the owner. <form class="inline-form" method="post" action="/owner/sign-out"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link-button" type="submit">Sign out</button></form>{% else %}Public demo. Your research is private to this browser: it is kept with a cookie, so clearing cookies or switching browsers loses access. AI analysis uses a small shared free allowance. <a href="/guide">How to use BizLens</a> · <a href="/privacy">Privacy</a>{% endif %}</div>{% endif %}
+    {% if public and not ai_open %}<div class="banner banner-warn" role="note"><strong>AI analysis is currently unavailable on this public demo.</strong> New reports, claims, SWOT and insights cannot be generated here. Collecting a website's public pages does not use AI.</div>{% endif %}
+    {% if public %}<div class="banner public-bar">{% if owner %}Signed in as the owner. <form class="inline-form" method="post" action="/owner/sign-out"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="link-button" type="submit">Sign out</button></form>{% else %}Public demo. Your research is private to this browser: it is kept with a cookie, so clearing cookies or switching browsers loses access. {% if ai_open %}AI analysis uses a small shared free allowance.{% endif %} <a href="/guide">How to use BizLens</a> · <a href="/privacy">Privacy</a>{% endif %}</div>{% endif %}
     {% if saving_paused %}<p class="banner banner-warn" role="alert">Saving is paused: {{ saving_paused }} You can still read and export.</p>{% endif %}
     {% if other_job and not job %}<p class="banner">Another visitor's job is running. BizLens runs one job at a time; new collections and analyses can start when it ends.</p>{% endif %}
     {% if active_job and not job %}
