@@ -16,9 +16,11 @@ CSRF_KEY = web.AppKey("csrf_token", str)
 # Public mode replaces the local names with its one public host name.
 HOSTS_KEY = web.AppKey("allowed_hosts", frozenset)
 HTTPS_KEY = web.AppKey("https_only", bool)
-# Public mode behind a proxy: a PublicConfig whose proxy_secret is set.
+# Public mode behind the signed front end: a signed.Verifier.
 PROXY_KEY = web.AppKey("proxy", object)
 PROXIED = "bizlens_proxied"
+# (per visitor, whole site) requests a minute, and the counter.
+REQUEST_LIMIT_KEY = web.AppKey("request_limit", object)
 # How many trusted proxies append to X-Forwarded-For in front of this server
 # (public mode, no front-end proxy). 0 = trust none and use the socket address.
 HOPS_KEY = web.AppKey("forwarded_hops", int)
@@ -45,17 +47,22 @@ async def protect(request: web.Request, handler):
     public_host = request.host
     proxy = request.app.get(PROXY_KEY)
     if proxy is not None:
-        # Behind the front-end proxy: only requests carrying its secret, sent to
-        # this server's own name, for the public name.
-        if not proxy.proxied(request):
+        # Behind the front-end proxy: only requests it signed, sent to this
+        # server's own name. The signature covers the public host name.
+        visitor = await proxy.verify(request)
+        if visitor is None:
             if health:
                 return await handler(request)
             raise web.HTTPForbidden(text="Use the public BizLens website.")
-        request[PROXIED] = True
-        backend = _hostname(request.host)
-        if backend not in proxy.backend_hosts:
+        if _hostname(request.host) not in proxy.backend_hosts:
             raise web.HTTPForbidden(text="BizLens does not answer on this host name.")
-        public_host = request.headers.get("X-Forwarded-Host", "").split(",")[0].strip()
+        request[PROXIED] = visitor
+        per_visitor, overall, limiter = request.app[REQUEST_LIMIT_KEY]
+        if not (limiter.allow(f"v:{visitor.key}", per_visitor, 60)
+                and limiter.allow("all", overall, 60)):
+            raise web.HTTPTooManyRequests(text="Too many requests. Wait a minute.",
+                                          headers={"Retry-After": "60"})
+        public_host = proxy.host
     host = _hostname(public_host)
     allowed = request.app.get(HOSTS_KEY, LOCAL_HOSTS)
     if host not in allowed and not health:

@@ -7,13 +7,12 @@ Off unless BIZLENS_PUBLIC_HOST is set. Then:
 - only the owner, signed in with BIZLENS_OWNER_CODE, can open Settings and see
   usage. The owner cannot open visitors' workspaces through the site.
 
-Behind a proxy (BIZLENS_PROXY_SECRET set; the Vercel front end):
-- every request except GET /healthz must carry the secret in X-BizLens-Proxy,
-  which the proxy sets (overwriting anything a visitor sends), so nobody can go
-  around the proxy's address and country headers by calling the backend;
-- the public host comes from X-Forwarded-Host, the visitor's address from the
-  first X-Forwarded-For entry (the proxy overwrites that header) and the
-  country from X-Vercel-IP-Country. These headers are ignored without the secret.
+Behind the front-end proxy (BIZLENS_PROXY_SECRET set; frontend/ on Vercel):
+- every request except GET / and /healthz must be signed by the proxy
+  (web/signed.py), so nobody can go around its country check by calling this
+  server directly;
+- the visitor's country and pseudonym come only from inside that signature;
+  forwarded headers are never read.
 """
 
 from __future__ import annotations
@@ -97,13 +96,6 @@ class PublicConfig:
         """Stable across restarts (free hosts sleep), so open forms keep working."""
         return hmac.new(self.secret, b"csrf", "sha256").hexdigest()
 
-    # ---- proxy -------------------------------------------------------------------
-
-    def proxied(self, request: web.Request) -> bool:
-        sent = request.headers.get("X-BizLens-Proxy", "")
-        return bool(self.proxy_secret) and hmac.compare_digest(
-            sent.encode(), self.proxy_secret.encode())
-
     # ---- owner session -------------------------------------------------------
 
     def code_matches(self, sent: str) -> bool:
@@ -147,14 +139,14 @@ class RateLimiter:
         return True
 
 
-PROXIED_KEY = "bizlens_proxied"          # set on the request by the security check
+PROXIED_KEY = "bizlens_proxied"          # a signed.Visitor, set by the security check
 
 
 def client_ip(request: web.Request) -> str:
     """The visitor's address.
 
-    - Through the verified front-end proxy: the first X-Forwarded-For entry,
-      which that proxy writes itself.
+    - Through the signed front-end proxy: its pseudonym for the visitor (never
+      an address).
     - Otherwise, with N trusted proxies (BIZLENS_PROXY_HOPS): the Nth entry from
       the right, the one the outermost trusted proxy added. Entries further left
       can be written by the visitor and are never used.
@@ -162,10 +154,10 @@ def client_ip(request: web.Request) -> str:
       web/ingress.py all hold; otherwise the socket address.
     - With no trusted proxy (the default): the socket address.
     """
+    if request.get(PROXIED_KEY) is not None:
+        return "proxy:" + request[PROXIED_KEY].key
     entries = [e.strip() for e in request.headers.get("X-Forwarded-For", "").split(",")]
     entries = [e for e in entries if e]
-    if request.get(PROXIED_KEY) and entries:
-        return entries[0][:64]
     if request.app.get(INGRESS_KEY):
         return ingress.check(request)[0] or request.remote or "unknown"
     hops = request.app.get(HOPS_KEY, 0)
@@ -180,11 +172,10 @@ GEO_KEY = web.AppKey("country_table", object)   # bizlens.geoip.CountryTable or 
 def visitor_country(request: web.Request) -> str:
     """Two-letter country estimate, or "" when unknown.
 
-    From the verified front-end proxy's header, otherwise from the offline DB-IP
+    From inside the front-end proxy's signature, otherwise from the offline DB-IP
     table and the visitor address chosen by client_ip()."""
-    if request.get(PROXIED_KEY):
-        country = request.headers.get("X-Vercel-IP-Country", "").strip().upper()
-        return country if re.fullmatch(r"[A-Z]{2}", country) else ""
+    if request.get(PROXIED_KEY) is not None:
+        return request[PROXIED_KEY].country
     table = request.app.get(GEO_KEY)
     if table is None:
         return ""

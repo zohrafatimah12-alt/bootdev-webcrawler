@@ -72,8 +72,10 @@ bizlens/
   web/public.py, web/persist.py     public mode settings; saving copies to Turso
   web/workspaces.py, web/quota.py   visitor workspaces; shared limits
   web/regions.py                    countries allowed Gemini free-tier requests
+  web/signed.py, web/ingress.py     signed front-end requests; Cloudflare check
   geoip.py                          DB-IP country table (built in the Docker image)
 Dockerfile, .dockerignore           SnapDeploy container (no secrets, no data)
+frontend/                           Vercel signed proxy (no npm packages)
   web/templates/                    dashboard pages and export
   web/static/css/tokens.css         shared design tokens
   web/static/css/styles.css         landing page
@@ -220,7 +222,10 @@ analysis -> Pandas datasets -> web pages, Plotly charts and exports.
   the 18+/not-EEA-CH-UK confirmation and a country from `web/regions.py`
   (fail closed; country from the offline DB-IP table in `geoip.py`, with its
   CC BY 4.0 attribution on public pages). Forwarded addresses are trusted only
-  per `BIZLENS_PROXY_HOPS` (default 0) or with `BIZLENS_PROXY_SECRET`. If
+  per `BIZLENS_PROXY_HOPS` (default 0). Behind the front end
+  (`BIZLENS_PROXY_SECRET`), country and visitor come only from inside a valid
+  request signature (`web/signed.py`); never trust a header outside it, and
+  never send the secret to the browser. If
   Turso is unreachable, start but refuse changes; never write over a lost
   copy. Never loosen these.
 - Retention (user's decision, 2026-12-10): workspaces unused for 30 days are

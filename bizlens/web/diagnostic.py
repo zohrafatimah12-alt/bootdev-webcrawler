@@ -23,6 +23,8 @@ PATH = "/owner/network"
 MARKER = "192.0.2.123"
 # Sent by the page's test as CF-Worker (".invalid" can never be a real zone).
 WORKER_MARKER = "forged-test.invalid"
+# Sent by the page's test as X-Vercel-IP-Country.
+FORGED_COUNTRY = "AQ"
 OTHER_HEADERS = ("CF-Connecting-IP", "X-Real-IP")
 MAX_LINES, MAX_ENTRIES = 5, 12           # keeps the page small for hostile input
 # Well-known public resolvers, to check the country table itself. None: any
@@ -91,11 +93,11 @@ def report(request: web.Request, forged: bool = False) -> dict:
     verified, conditions = ingress.check(request)
     lines = [_split(v) for v in request.headers.getall("X-Forwarded-For", [])]
     first = lines[0] if lines else []
-    proxied = bool(request.get(PROXIED_KEY))
+    proxied = request.get(PROXIED_KEY) is not None
     # The same choice client_ip() makes (it reads the first header line only).
-    if proxied and first:
-        chosen = (1, len(first))
-        selected = "the first entry of header line 1 (front-end proxy)"
+    if proxied:
+        chosen = None
+        selected = "the signed front end's pseudonym for the visitor"
     elif hops and len(first) >= hops:
         chosen = (1, hops)
         selected = f"entry {hops} from the right of header line 1"
@@ -152,10 +154,14 @@ def report(request: web.Request, forged: bool = False) -> dict:
         "forged": forged, "hops": hops, "proxied": proxied,
         "line_count": len(lines), "entry_count": sum(map(len, lines)), "entries": entries,
         "truncated": len(lines) > MAX_LINES or any(len(l) > MAX_ENTRIES for l in lines),
-        "selected": selected, "selected_kind": kind(chosen_address),
+        "selected": selected,
+        "selected_kind": "a pseudonym, no address" if proxied else kind(chosen_address),
         "country": visitor_country(request), "peer_kind": kind(peer), "others": others,
         "landed": landed, "carrying": carrying,
         "unsafe": kind(chosen_address) == "test value",
+        # The test also claims to be in Antarctica; the front end's host must
+        # overwrite that, or a visitor could choose their own country.
+        "country_forged": forged and proxied and visitor_country(request) == FORGED_COUNTRY,
         "table_loaded": table is not None, "range_count": len(table) if table else 0,
         "checks": checks,
         "worker": worker_zone(workers, request.host.split(":")[0].lower()),

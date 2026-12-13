@@ -45,7 +45,7 @@ from bizlens.web.public import (
 from bizlens.web.quota import Quota
 from bizlens.web.regions import ai_allowed
 from bizlens import geoip
-from bizlens.web import diagnostic
+from bizlens.web import diagnostic, signed
 from bizlens.web import workspaces as workspace_cookies
 from bizlens.web.workspaces import Workspaces
 from bizlens.analysis import store as analysis_store
@@ -56,6 +56,7 @@ from bizlens.web.security import (
     HTTPS_KEY,
     INGRESS_KEY,
     PROXY_KEY,
+    REQUEST_LIMIT_KEY,
     LOCAL_HOSTS,
     add_security_headers,
     new_token,
@@ -926,7 +927,8 @@ async def privacy_page(request):
     country = visitor_country(request) if request.app[PUBLIC_KEY] else ""
     return render(request, "privacy.html", country=country,
                   ai_here=bool(country) and ai_allowed(country),
-                  geo=request.app.get(GEO_KEY) is not None)
+                  geo=request.app.get(GEO_KEY) is not None,
+                  signed_front=request.app.get(PROXY_KEY) is not None)
 
 
 def load_country_table(path: str):
@@ -1029,7 +1031,10 @@ def create_app(
         app[INGRESS_KEY] = public.cloudflare_ingress
         app[GEO_KEY] = load_country_table(public.geoip_path)
         if public.proxy_secret:
-            app[PROXY_KEY] = public
+            app[PROXY_KEY] = signed.Verifier(public.proxy_secret, public.host,
+                                             public.backend_hosts)
+            app[REQUEST_LIMIT_KEY] = (public.limits.requests_per_visitor_minute,
+                                      public.limits.requests_per_minute, RateLimiter())
         db_path = app[WORKSPACES_KEY].template      # never the owner's database
         app[PERSIST_KEY] = Persister(snapshots)
     else:

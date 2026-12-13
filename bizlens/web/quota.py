@@ -57,6 +57,8 @@ class Limits:
     max_extra_urls: int = 2
     workspace_mb: int = 8             # a visitor's database file
     retention_days: int = 30          # unused workspaces are deleted after this (7 at least)
+    requests_per_visitor_minute: int = 120   # signed front-end requests
+    requests_per_minute: int = 600           # signed front-end requests, whole site
 
     @classmethod
     def from_environment(cls, environment=os.environ) -> "Limits":

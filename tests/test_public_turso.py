@@ -1,28 +1,31 @@
 """Turso snapshots and public mode. No network: Turso is a fake in memory."""
 
+import asyncio
 import base64
+import hmac
+import os
+import re
+import secrets
+import shutil
 import sqlite3
 import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
-from bizlens import db, turso
-import asyncio
-import re
-import shutil
-from datetime import datetime, timedelta, timezone
+from multidict import CIMultiDict
 
+from bizlens import db, turso
 from bizlens.analysis.provider import QuotaExceededError
 from bizlens.safety import SafetyPolicy
-import os
-
-from bizlens.web.security import CSRF_KEY
 from bizlens.web.app import PERSIST_KEY, QUOTA_KEY, WORKSPACES_KEY, run_retention
 from bizlens.web.public import OWNER_COOKIE, PublicConfig, RateLimiter
 from bizlens.web.quota import Limits, Quota
+from bizlens.web.security import CSRF_KEY, PROXY_KEY
+from bizlens.web.signed import signature
 from bizlens.web.workspaces import Workspaces
 from tests.test_analysis import HOME, FakeProvider, database
 from tests.test_collector import LocalResolver, Site, html
@@ -284,7 +287,7 @@ class TestSnapshots(unittest.TestCase):
                     "SELECT count(*) FROM bizlens_files").fetchone()[0], expected)
 
 
-BACKEND = "bizlens-api.onrender.com"
+BACKEND = "bizlens-backend.containers.snapdeploy.app"
 PROXY = "proxy-secret-for-tests-0123456789-abcdef"
 
 
@@ -388,6 +391,30 @@ class TestQuota(unittest.TestCase):
         self.assertEqual(self.quota().usage(now=self.now)["gemini_day"], 1)
 
 
+async def sign_like_the_front_end(request, handler):
+    """Stands in for frontend/middleware.js (which tests/test_frontend.py runs)."""
+    country = request.headers.pop("X-Test-Country", None)
+    if country is not None:
+        address = request.headers.pop("X-Test-Visitor")
+        request.headers.update(signed_headers(
+            request.method, request.url.raw_path_qs,
+            request.body if isinstance(request.body, bytes) else await request.body.as_bytes(),
+            country=country, address=address))
+    return await handler(request)
+
+
+def signed_headers(method, path, body=b"", *, country="IN", address="203.0.113.7",
+                   secret=None, host=None, at=None, nonce=None) -> dict:
+    secret, host = secret or PROXY, host or HOST
+    timestamp = str(int(time.time() if at is None else at))
+    nonce = nonce or secrets.token_urlsafe(18)
+    visitor = hmac.new(secret.encode(), f"visitor:{address}".encode(), "sha256").hexdigest()[:32]
+    return {"X-BizLens-Timestamp": timestamp, "X-BizLens-Nonce": nonce,
+            "X-BizLens-Country": country, "X-BizLens-Visitor": visitor,
+            "X-BizLens-Signature": signature(secret, method, path, host, timestamp, nonce,
+                                             country, visitor, body)}
+
+
 class PublicCase(WebCase):
     """A public site with a fake Turso, a refusing-free fake Gemini and local sites."""
 
@@ -425,12 +452,12 @@ class PublicCase(WebCase):
 
     country = "IN"                     # what Vercel reports for the visitor
     address = "203.0.113.7"
+    client_options = {"middlewares": (sign_like_the_front_end,)}
 
     def via_proxy(self):
-        """Headers the Vercel front end adds to every request it forwards."""
-        return {"Host": BACKEND, "X-Forwarded-Host": HOST, "X-BizLens-Proxy": PROXY,
-                "X-Forwarded-For": f"{self.address}, 76.76.21.21",
-                "X-Vercel-IP-Country": self.country}
+        """A request forwarded by the front end (signed just before it is sent)."""
+        return {"Host": BACKEND, "X-Test-Country": self.country,
+                "X-Test-Visitor": self.address}
 
     def url(self, name):
         return f"http://{name}:{self.site.server.port}/"
@@ -562,13 +589,36 @@ class TestPublicVisitorJourney(PublicCase):
         self.assertEqual(response.status, 200)
 
     async def test_requests_must_come_through_the_proxy(self):
-        direct = {"Host": BACKEND, "X-Forwarded-Host": HOST}
-        for headers in (direct, {**direct, "X-BizLens-Proxy": "wrong"},
-                        {**self.via_proxy(), "Host": "evil.example"},
-                        {**self.via_proxy(), "X-Forwarded-Host": "evil.example"}):
-            with self.subTest(headers=headers):
+        direct = {"Host": BACKEND}
+        old_scheme = {**direct, "X-Forwarded-Host": HOST, "X-BizLens-Proxy": PROXY,
+                      "X-Vercel-IP-Country": "IN"}           # the bearer secret is gone
+        good = signed_headers("GET", "/research")
+        cases = {
+            "unsigned": direct, "old static secret": old_scheme,
+            "visitor headers": {**direct, "X-Forwarded-For": "8.8.8.8",
+                                "CF-Connecting-IP": "8.8.8.8", "Forwarded": "for=8.8.8.8"},
+            "wrong secret": {**direct, **signed_headers("GET", "/research", secret="x" * 40)},
+            "other public host": {**direct, **signed_headers("GET", "/research",
+                                                             host="evil.example")},
+            "signed for another path": {**direct, **signed_headers("GET", "/reports")},
+            "signed for another method": {**direct, **signed_headers("HEAD", "/research")},
+            "country changed": {**direct, **good, "X-BizLens-Country": "US"},
+            "visitor changed": {**direct, **good, "X-BizLens-Visitor": "0" * 32},
+            "stale": {**direct, **signed_headers("GET", "/research", at=time.time() - 120)},
+            "future": {**direct, **signed_headers("GET", "/research", at=time.time() + 120)},
+            "bad country": {**direct, **signed_headers("GET", "/research", country="in")},
+            "short nonce": {**direct, **signed_headers("GET", "/research", nonce="a")},
+            "signature missing": {**direct, **{k: v for k, v in good.items()
+                                               if k != "X-BizLens-Signature"}},
+            "wrong server name": {**signed_headers("GET", "/research"), "Host": "evil.example"},
+        }
+        for name, headers in cases.items():
+            with self.subTest(name):
                 response = await self.client.get("/research", headers=headers)
                 self.assertEqual(response.status, 403)
+        repeated = CIMultiDict({**direct, **signed_headers("GET", "/research")})
+        repeated.add("X-BizLens-Country", "IN")
+        self.assertEqual((await self.client.get("/research", headers=repeated)).status, 403)
         response = await self.post("/collect", {"url": self.url("a.test")},
                                    headers={"Origin": "https://evil.example"})
         self.assertEqual(response.status, 403)
@@ -576,14 +626,37 @@ class TestPublicVisitorJourney(PublicCase):
                                    headers={"Origin": f"https://{HOST}"})
         self.assertEqual(response.status, 303)
 
+    async def test_a_signed_request_cannot_be_replayed_or_altered(self):
+        headers = {"Host": BACKEND, **signed_headers("GET", "/research?x=1")}
+        self.assertEqual((await self.client.get("/research?x=1", headers=headers)).status, 200)
+        self.assertEqual((await self.client.get("/research?x=1", headers=headers)).status, 403)
+        self.assertEqual((await self.client.get("/research?x=2", headers={
+            "Host": BACKEND, **signed_headers("GET", "/research?x=1")})).status, 403)
+        form = {"Host": BACKEND, "Content-Type": "application/x-www-form-urlencoded"}
+        body = f"csrf={self.app[CSRF_KEY]}&url=x".encode()
+        response = await self.client.post("/collect", data=body + b"&extra=1", headers={
+            **form, **signed_headers("POST", "/collect", body)})
+        self.assertEqual(response.status, 403)
+        # Changes signed before this server started are refused (the nonce
+        # memory is new after a restart).
+        self.app[PROXY_KEY].started = time.time() + 30
+        response = await self.client.post("/collect", data=body, headers={
+            **form, **signed_headers("POST", "/collect", body)})
+        self.assertEqual(response.status, 403)
+
+    async def test_health_checks_need_no_signature(self):
+        for path in ("/healthz", "/"):
+            response = await self.client.get(path, headers={"Host": "10.0.0.5:8000"})
+            self.assertEqual(response.status, 200, path)
+
     async def test_visitor_address_comes_from_the_proxy_only(self):
         seen = []
         original = Workspaces.visitor_hash
         with mock.patch.object(Workspaces, "visitor_hash", autospec=True,
                                side_effect=lambda w, a: seen.append(a) or original(w, a)):
             await self.collect("a.test")
-        self.assertIn(self.address, seen)
-        self.assertNotIn("76.76.21.21", seen)
+        expected = signed_headers("GET", "/", address=self.address)["X-BizLens-Visitor"]
+        self.assertEqual(set(seen), {"proxy:" + expected})
 
     async def test_ai_is_refused_outside_free_tier_regions(self):
         await self.collect("a.test")
@@ -906,6 +979,21 @@ class TestEmptyTursoStart(unittest.TestCase):
         self.assertEqual(tables, {"bizlens_files", "bizlens_file_chunks", "bizlens_usage"})
         self.assertEqual(fake.database.execute(
             "SELECT count(*) FROM bizlens_files").fetchone()[0], 0)
+
+
+class TestRequestLimits(PublicCase):
+    limits = {"requests_per_visitor_minute": 3, "requests_per_minute": 5}
+
+    async def test_per_visitor_and_site_wide(self):
+        for _ in range(3):
+            await self.get("/research")
+        await self.get("/research", 429)
+        self.address = "203.0.113.99"
+        await self.get("/research")
+        await self.get("/research")
+        await self.get("/research", 429)                 # the whole site's limit
+        response = await self.client.get("/research", headers={"Host": BACKEND})
+        self.assertEqual(response.status, 403)           # unsigned never counts
 
 
 if __name__ == "__main__":

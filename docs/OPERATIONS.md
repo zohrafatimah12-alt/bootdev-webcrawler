@@ -109,7 +109,8 @@ to a workspace (there is no login to prove ownership).
 | `BIZLENS_CLOUDFLARE_INGRESS` | 0 (default) or 1: take the visitor address from `CF-Connecting-IP` behind the checks below. Do not combine with proxy hops or a proxy secret |
 | `BIZLENS_PROXY_HOPS` | 0 (default): forwarded headers are ignored and the socket address is the visitor. N: the Nth `X-Forwarded-For` entry from the right is the visitor (the one the outermost trusted proxy appended). Set only after the check in README "Deploy", step 5 |
 | `BIZLENS_GEOIP` | The DB-IP country table built by `python -m bizlens.geoip fetch` (the Dockerfile sets it). Missing or damaged: AI is refused for everyone |
-| `BIZLENS_PROXY_SECRET`, `BIZLENS_BACKEND_HOST` | Optional, unused by the SnapDeploy setup: a front-end proxy that sets `X-BizLens-Proxy`. Then only requests carrying it are answered and the proxy's `X-Forwarded-Host`, first `X-Forwarded-For` entry and `X-Vercel-IP-Country` are trusted |
+| `BIZLENS_PROXY_SECRET`, `BIZLENS_BACKEND_HOST` | Optional: the signed front-end proxy (`frontend/`). With the secret set, only requests it signed are answered (plus `/` and `/healthz`). `BIZLENS_BACKEND_HOST` is this server's own host name; `BIZLENS_PUBLIC_HOST` is then the front end's host name. See "Front-end proxy" |
+| `BIZLENS_LIMIT_REQUESTS_PER_VISITOR_MINUTE`, `BIZLENS_LIMIT_REQUESTS_PER_MINUTE` | Behind the front end only: 120 and 600 |
 | `BIZLENS_LIMIT_*` | Optional limits, below |
 
 Shared limits live in `control.db` (copied to Turso, so restarts do not reset
@@ -201,8 +202,65 @@ What was **not** verified, and cannot be from inside the app:
 
 The result of a successful forgery is that one visitor passes the country check
 (they must still confirm age and residence); a VPN already achieves the same.
-For a cryptographically verified boundary use the existing front-end proxy mode
-(`BIZLENS_PROXY_SECRET`) instead.
+For a cryptographically verified boundary use the front-end proxy instead.
+
+### Front-end proxy (Vercel, `frontend/`)
+
+```text
+Browser ─> Vercel (static landing page; middleware.js) ─signed─> SnapDeploy app
+```
+
+`frontend/middleware.js` forwards a short list of headers and signs method,
+path, host, time, a one-use nonce, the country Vercel reports, a keyed hash of
+the visitor's address and the body with `BIZLENS_PROXY_SECRET`
+(`bizlens/web/signed.py`). The app refuses anything unsigned, altered, older
+than 60 seconds or replayed, never receives the address, and reads no forwarded
+header. The Gemini key, Turso token and owner code stay on the app only.
+
+**Before deploying** (all must hold, otherwise stop):
+
+- Vercel plan is **Hobby** and Settings -> Billing shows **no payment method**.
+  Hobby cannot buy extra usage; it pauses a team that exceeds its limits.
+- The project is personal and **non-commercial** (Vercel's Terms require this
+  for Hobby).
+- Limits seen on 2026-12-13: 1,000,000 function invocations and requests, 4
+  CPU-hours, 100 GB transfer a month. Every dynamic page and job-status poll
+  counts. Recheck https://vercel.com/docs/plans/hobby.
+
+**Deploy:**
+
+1. Import the repository in Vercel: Root Directory `frontend`, preset "Other".
+   Set the two variables from `frontend/README.md` for Production only, then
+   deploy. Note the address, such as `NAME.vercel.app`.
+2. On SnapDeploy set `BIZLENS_PUBLIC_HOST=NAME.vercel.app`,
+   `BIZLENS_BACKEND_HOST=<app>.containers.snapdeploy.app` and the same
+   `BIZLENS_PROXY_SECRET`. Keep `BIZLENS_PROXY_HOPS=0`,
+   `BIZLENS_CLOUDFLARE_INGRESS` unset and `GEMINI_FREE_TIER_CONFIRMED=no`.
+
+**Verify on the live site** before any AI request:
+
+1. Pages load, a form works and the owner can sign in through the Vercel address.
+2. The SnapDeploy address refuses `/research` (403).
+3. `/owner/network`: "Signed front-end request: yes", your country; through a
+   VPN, the VPN's country. Run the forged-header test: no **Unsafe** banner. It
+   sends a false `X-Vercel-IP-Country`; Vercel's documentation does not say it
+   overwrites one, so this test is what shows it.
+4. Only then confirm billing is off in AI Studio and set
+   `GEMINI_FREE_TIER_CONFIRMED=yes`.
+
+**Limits of this setup**
+
+- A country estimate is not proof: a VPN shows its exit country.
+- SnapDeploy blocks an address for 10 minutes after more than 100 requests a
+  minute on its shared domain. Behind a proxy, many visitors arrive from the few
+  addresses of Vercel, so the whole site could be blocked briefly. The app cannot
+  prevent this. A custom domain is exempt but costs money.
+- Visitors' workspaces are tied to a cookie for one host name. Cookies from the
+  SnapDeploy address do not move to the Vercel address. Nothing is deleted
+  early, but unused workspaces go after the usual 30 days.
+- Replay memory is per process; changes signed before a restart are refused.
+- To go back, unset `BIZLENS_PROXY_SECRET` and `BIZLENS_BACKEND_HOST` and set
+  `BIZLENS_PUBLIC_HOST` to the SnapDeploy host again.
 
 Pages for visitors: `/guide` (steps and a clearly labelled fictional sample that
 is never stored) and `/privacy`.

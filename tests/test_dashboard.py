@@ -36,6 +36,8 @@ ANSWER = {**GOOD_ANSWER, "business_model": [claim(
 
 class WebCase(unittest.IsolatedAsyncioTestCase):
 
+    client_options: dict = {}
+
     async def asyncSetUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -57,7 +59,7 @@ class WebCase(unittest.IsolatedAsyncioTestCase):
             return self.provider
         self.app = create_app(self.path, provider_factory=factory,
                               settings_loader=lambda: self.settings, **options)
-        self.client = TestClient(TestServer(self.app))
+        self.client = TestClient(TestServer(self.app), **self.client_options)
         await self.client.start_server()
 
     async def asyncTearDown(self):

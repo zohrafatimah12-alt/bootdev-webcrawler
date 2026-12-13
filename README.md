@@ -47,7 +47,8 @@ URL -> safe collector -> page text and page types -> SQLite
     -> your review -> reports, comparisons, charts and exports
 ```
 
-Hosted architecture (one container, no proxy):
+Hosted architecture (one container; an optional signed Vercel front end is
+described in [docs/OPERATIONS.md](docs/OPERATIONS.md), "Front-end proxy"):
 
 ```text
 Browser ──HTTPS──> SnapDeploy load balancer ──> one container (Dockerfile)

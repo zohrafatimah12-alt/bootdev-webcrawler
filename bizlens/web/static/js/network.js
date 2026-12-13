@@ -12,7 +12,8 @@ button?.addEventListener("click", async () => {
     const reply = await fetch("/owner/network?forged=1", {
       credentials: "same-origin",
       cache: "no-store",
-      headers: { "X-Forwarded-For": marker, "X-Real-IP": marker, "Forwarded": `for=${marker}`, "CF-Worker": "forged-test.invalid" },
+      headers: { "X-Forwarded-For": marker, "X-Real-IP": marker, "Forwarded": `for=${marker}`, "CF-Worker": "forged-test.invalid",
+                 "X-Vercel-IP-Country": "AQ" },
     });
     const page = new DOMParser().parseFromString(await reply.text(), "text/html");
     const report = page.querySelector("[data-forged-result] [data-network-report]");

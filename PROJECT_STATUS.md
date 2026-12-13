@@ -290,3 +290,7 @@ opt-in verified `CF-Connecting-IP` check (`BIZLENS_CLOUDFLARE_INGRESS`, off).
 Direct platform access cannot be ruled out; see docs/OPERATIONS.md.
 Live result: `CF-Worker` is present, so the fourth condition fails. Do not enable
 the mode; AI stays refused until a verifiable boundary or another decision.
+Option B (2026-12-13, inactive and not deployed): signed Vercel front end in
+`frontend/` and `web/signed.py`, replacing the old fixed proxy secret. Tested
+locally only. Next: user checks Hobby billing and non-commercial use, then
+deploy and verify as in docs/OPERATIONS.md.

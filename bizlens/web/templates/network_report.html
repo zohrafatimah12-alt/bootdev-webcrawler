@@ -1,9 +1,11 @@
 <div data-network-report>
 {% if net.forged %}
+{% if net.country_forged %}<p class="banner banner-warn" role="alert"><strong>Unsafe:</strong> the forged country reached the app through the front end. Do not enable AI.</p>{% endif %}
 {% if net.cf_forged %}<p class="banner banner-warn" role="alert"><strong>Unsafe:</strong> the test value came back as CF-Connecting-IP, so a visitor can choose it. Keep BIZLENS_CLOUDFLARE_INGRESS off.</p>{% endif %}
 <p class="banner {{ 'banner-warn' if net.unsafe }}" role="alert">{% if net.unsafe %}<strong>Unsafe:</strong> the current setting selects the test value, so any visitor could choose their own country. Set BIZLENS_PROXY_HOPS back to 0.{% elif net.landed %}The test value arrived at {{ net.landed|join('; ') }}. It is not the selected entry.{% else %}The test value did not arrive in X-Forwarded-For (removed or replaced before the app).{% endif %}{% if net.carrying %} It still arrived in {{ net.carrying|join(' and ') }}, so visitors can write that header.{% endif %}</p>
 {% endif %}
 <dl class="facts">
+<dt>Signed front-end request</dt><dd>{{ 'yes' if net.proxied else 'no' }}</dd>
 <dt>Cloudflare check mode</dt><dd>{{ 'on' if net.guarded else 'off' }}</dd>
 <dt>Hops in effect</dt><dd>{{ net.hops }}</dd>
 <dt>Header lines</dt><dd>{{ net.line_count }} X-Forwarded-For line(s), {{ net.entry_count }} entr(ies){% if net.truncated %} (list shortened){% endif %}</dd>
