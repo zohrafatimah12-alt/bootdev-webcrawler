@@ -257,18 +257,37 @@ and never add a payment method, buy hours or enable overages.
 
    Every other limit has a tested default (see docs/OPERATIONS.md).
 5. **Verify the forwarded address before enabling AI.** With
-   `BIZLENS_PROXY_HOPS=0`, `/privacy` says your country could not be estimated
-   and AI is refused for everyone. Set it to `1`, restart, and open `/privacy`:
-   it should show your own country. Then, while the site is awake, run this
-   from your computer (8.8.8.8 is a US address you are not using):
+   `BIZLENS_PROXY_HOPS=0` the country cannot be estimated and AI is refused for
+   everyone. Do not guess another number: look at what actually arrives.
 
-   ```bash
-   curl -s -H "X-Forwarded-For: 8.8.8.8" https://YOUR-HOST/privacy | grep -o "<strong>[A-Z][A-Z]</strong>"
-   ```
+   1. Keep `GEMINI_FREE_TIER_CONFIRMED=no` until every check below passes, so
+      no AI request can be sent while the country might be wrong.
+   2. Open `/owner`, sign in with the owner code, and follow **Network
+      diagnostic** (`/owner/network`). It shows how your own request arrived:
+      header lines and entries, each entry's type (internal, public,
+      Cloudflare, with a port, malformed) and country, which entry the current
+      setting selects, and whether the country table knows public test
+      addresses. It never shows, logs or stores an address.
+   3. Press **Run the forged-header test**. The page sends itself a made-up
+      documentation address, so you can see where a value written by a visitor
+      lands. Entries at or left of it cannot be trusted.
+   4. Act on what it shows:
 
-   It must still print your own country. If it prints `US`, the platform passes
-   the header through unchanged: set `BIZLENS_PROXY_HOPS` back to `0`. If
-   `/privacy` shows "could not be estimated" with `1`, try `2`.
+      | Finding | Meaning and action |
+      |---|---|
+      | A table check says `fail` | The country table is the problem; redeploy and check the build log |
+      | **Unsafe** banner | The setting trusts a forged value: set hops back to `0` |
+      | Your country appears on an entry to the right of the test value, with only internal or Cloudflare entries after it | A candidate: that entry's position is a hop count to verify (below) |
+      | No entry shows your country, or entries carry ports, or there are several header lines | Changing the number will not help; the code needs a change first. Leave `0` |
+
+   5. Verify a candidate N (1 to 3): set `BIZLENS_PROXY_HOPS=N`, restart, open
+      the diagnostic with no VPN. **Selected type** must be public, **Country
+      found** your own, and after the forged test there must be no Unsafe
+      banner. A Cloudflare server can be in your country, so the selected entry
+      must not be of type Cloudflare. Then repeat through a VPN in another
+      country: the country found must follow the VPN.
+   6. Only then set `GEMINI_FREE_TIER_CONFIRMED=yes`.
+
 6. **Check the site:** `/healthz` responds; two browsers each research a
    company and cannot see each other's work; comparison, exports and limits
    work; after a restart in SnapDeploy, research comes back.

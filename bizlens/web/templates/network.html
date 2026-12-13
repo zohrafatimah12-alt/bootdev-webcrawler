@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Network diagnostic{% endblock %}
+{% block content %}
+<header class="dossier dossier-plain"><div class="dossier-main"><p class="crumbs">Workspace / Owner</p><h1>Network diagnostic</h1></div></header>
+<section class="card"><p>Owner only. This describes how <strong>your own request</strong> reached the app. No address or header value is shown, logged or stored, and nothing is changed.</p></section>
+<section class="card"><h2>Your request as it arrived</h2>
+{% include "network_report.html" %}
+</section>
+<section class="card"><h2>Forged-header test</h2>
+<p>Sends this page's address a request carrying a made-up test value in <code>X-Forwarded-For</code>, <code>X-Real-IP</code> and <code>Forwarded</code>, and shows where it lands.</p>
+<button class="btn" type="button" data-forged-test>Run the forged-header test</button>
+<p class="muted" data-forged-status role="status"></p>
+<div data-forged-result>{% if net.forged %}{% include "network_report.html" %}{% endif %}</div>
+<noscript><p class="muted">The test needs JavaScript.</p></noscript>
+</section>
+<script src="/static/js/network.js" defer></script>
+{% endblock %}

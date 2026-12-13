@@ -44,6 +44,7 @@ from bizlens.web.public import (
 from bizlens.web.quota import Quota
 from bizlens.web.regions import ai_allowed
 from bizlens import geoip
+from bizlens.web import diagnostic
 from bizlens.web import workspaces as workspace_cookies
 from bizlens.web.workspaces import Workspaces
 from bizlens.analysis import store as analysis_store
@@ -822,7 +823,9 @@ async def public_rules(request, handler):
     app, new_cookie = request.app, None
     workspaces = app[WORKSPACES_KEY]
     changes = request.method == "POST" and not request.path.startswith("/owner")
-    if workspaces is not None and not request.path.startswith(("/static/", "/vendor/")):
+    # The network diagnostic is read-only: no workspace is opened or marked used.
+    if workspaces is not None and request.path != diagnostic.PATH \
+            and not request.path.startswith(("/static/", "/vendor/")):
         workspace = workspaces.verify(request.cookies.get(workspace_cookies.COOKIE))
         if workspace is None:
             workspace = new_cookie = Workspaces.new_id()
@@ -900,6 +903,17 @@ async def owner_sign_out(request):
     response = web.HTTPSeeOther("/")
     response.del_cookie(OWNER_COOKIE, path="/")
     raise response
+
+
+async def network_page(request):
+    """Owner-only description of this request's proxy headers (see web/diagnostic.py)."""
+    if request.app[PUBLIC_KEY] is None:
+        raise web.HTTPNotFound()
+    if not is_owner(request):
+        return message_page(request, "Owner only",
+                            "This page is only for the owner of this site.", 403, back="/owner")
+    forged = request.query.get("forged") == "1"
+    return render(request, "network.html", net=diagnostic.report(request, forged))
 
 
 async def guide_page(request):
@@ -1048,6 +1062,7 @@ def create_app(
     get("/owner", owner_page)
     post("/owner", owner_sign_in)
     post("/owner/sign-out", owner_sign_out)
+    get(diagnostic.PATH, network_page)
     get("/switch", switch_company)
     get("/c/{domain}/diff", version_diff)
     post("/jobs/{job:\\d+}/cancel", job_cancel)

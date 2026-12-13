@@ -155,6 +155,15 @@ unsaved changes, one visited inside the window, the shared `control` file, the
 template, or anything not named `w-<22 characters>.db`. Turso deletion accepts
 only `w-` names. While saving is paused, nothing is deleted.
 
+**Network diagnostic** (`/owner/network`, owner sign-in only; 404 in local
+mode). Describes the request that opened it: `X-Forwarded-For` lines and entry
+types, which entry `BIZLENS_PROXY_HOPS` selects, `CF-Connecting-IP`, `X-Real-IP`
+and `Forwarded` (type and matching position only) and a country-table check.
+Addresses and header values are never shown, logged or stored; it opens no
+workspace and changes nothing. It never changes which address is trusted. The
+Cloudflare ranges it uses for labelling are a copy of cloudflare.com/ips-v4 and
+ips-v6 (read 2026-12-13). Procedure: README "Deploy", step 5.
+
 Pages for visitors: `/guide` (steps and a clearly labelled fictional sample that
 is never stored) and `/privacy`.
 

@@ -280,3 +280,8 @@ Country for the AI check: offline DB-IP Lite table built at image build (CC BY
 the site starts but refuses changes. Job polling every 2 seconds. Not built or
 deployed: the Docker image build (downloads the base image and DB-IP file) runs
 first on SnapDeploy.
+
+Country detection on SnapDeploy (2026-12-13, not committed): unknown with
+`BIZLENS_PROXY_HOPS` 1 and 2; cause not yet known. Added the owner-only
+`/owner/network` diagnostic (no addresses shown, logged or stored). Next: deploy
+it, read what arrives, then decide the fix. AI stays off and hops stays 0.
