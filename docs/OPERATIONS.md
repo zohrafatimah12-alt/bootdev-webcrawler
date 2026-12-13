@@ -22,7 +22,7 @@ Fonts load from Google Fonts; offline, system fonts are used.
 |---|---|---|
 | `GEMINI_API_KEY` | `.env` or environment | Server-side only. Never shown or sent to the browser |
 | `GEMINI_FREE_TIER_CONFIRMED` | `.env` or environment | Must be `yes` for a live request |
-| `GEMINI_MODEL` | `.env` or environment | Optional; must be on the free list |
+| `GEMINI_MODEL` | `.env` or environment | Optional model ID on the free list (leave unset for `gemini-3.5-flash-lite`). Not the name of an API key. A rejected value is never displayed |
 | `BIZLENS_DB` | environment only | Database path (default `data/bizlens.db`) |
 | `BIZLENS_PORT` | environment only | Port (default 8000) |
 | `BIZLENS_LOG_LEVEL` | environment only | DEBUG, INFO, WARNING or ERROR |

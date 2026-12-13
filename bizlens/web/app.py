@@ -24,6 +24,7 @@ from bizlens.analysis.gemini import (
     DEFAULT_MODEL,
     FREE_TIER_CHECKED,
     check_model,
+    shown_model,
 )
 from bizlens.analysis.provider import ProviderError
 from bizlens.analyze import make_provider
@@ -418,7 +419,7 @@ async def settings_page(request):
     model = settings.gemini_model or DEFAULT_MODEL
     return render(
         request, "settings.html", key_present=bool(settings.gemini_api_key),
-        confirmed=settings.free_tier_confirmed, model=model,
+        confirmed=settings.free_tier_confirmed, model=shown_model(model),
         model_allowed=model in ALLOWED_FREE_MODELS, allowed=ALLOWED_FREE_MODELS,
         checked=FREE_TIER_CHECKED, env_path=str(ENV_FILE),
         db_path=str(request.get("db_path") or request.app[DB_KEY]),
@@ -613,7 +614,7 @@ async def analyze_preview(request):
     return render(request, "analyze.html", report=context, section="analyze",
                   scope=scope(context), switcher=switcher,
                   step=step, steps=STEPS, preview=preview, error=error,
-                  problems=problems, model=settings.gemini_model or DEFAULT_MODEL)
+                  problems=problems, model=shown_model(settings.gemini_model))
 
 
 async def analyze_start(request):

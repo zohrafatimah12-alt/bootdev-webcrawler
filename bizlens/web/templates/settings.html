@@ -6,7 +6,7 @@
 <dl class="facts">
   <dt>API key</dt><dd><span class="badge {{ 'v-verified' if key_present else 'v-needs_review' }}">{{ 'Detected (never displayed)' if key_present else 'Not set' }}</span></dd>
   <dt>Billing-off confirmation</dt><dd><span class="badge {{ 'v-verified' if confirmed else 'v-needs_review' }}">{{ 'Confirmed by you' if confirmed else 'Not confirmed' }}</span></dd>
-  <dt>Model</dt><dd>{{ model }} {% if not model_allowed %}<span class="badge v-needs_review">Not allowed</span>{% endif %}</dd>
+  <dt>Model</dt><dd>{{ model }} {% if not model_allowed %}<span class="badge v-needs_review">Not allowed</span> Remove <code>GEMINI_MODEL</code> to use the default, or set it to an allowed model ID. It takes a model ID, not the name of an API key.{% endif %}</dd>
   <dt>Allowed free-tier models</dt><dd>{{ allowed|join(', ') }} (checked {{ checked }}; Google can change this)</dd>
 </dl>
 <p class="muted">“Detected” does not prove that the key works or that billing is off. BizLens cannot check billing.</p></section>

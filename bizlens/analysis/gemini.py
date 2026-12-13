@@ -25,18 +25,30 @@ from bizlens.analysis.provider import (
 # pages, checked on FREE_TIER_CHECKED. Recheck the pages before adding any.
 ALLOWED_FREE_MODELS = ("gemini-3.5-flash-lite", "gemini-3.8-flash")
 DEFAULT_MODEL = ALLOWED_FREE_MODELS[0]
-FREE_TIER_CHECKED = "2026-11-29"
+FREE_TIER_CHECKED = "2026-12-13"
 
 API_HOST = "https://generativelanguage.googleapis.com/"
 TIMEOUT_MS = 120_000
 MAX_OUTPUT_TOKENS = 32_000
 
 
+# Shown instead of a rejected GEMINI_MODEL: the setting could hold anything,
+# including an API key pasted into the wrong place, so it is never repeated.
+HIDDEN_MODEL = "not a listed model (value hidden)"
+
+
+def shown_model(model: str) -> str:
+    """A model name that is safe to put on a page."""
+    model = model or DEFAULT_MODEL
+    return model if model in ALLOWED_FREE_MODELS else HIDDEN_MODEL
+
+
 def check_model(model: str) -> str:
     if model not in ALLOWED_FREE_MODELS:
         raise ProviderConfigError(
-            f"'{model}' is not on BizLens's free-tier list. "
-            f"Allowed: {', '.join(ALLOWED_FREE_MODELS)}."
+            "GEMINI_MODEL is not on BizLens's free-tier list (value not shown). "
+            f"Allowed: {', '.join(ALLOWED_FREE_MODELS)}. Leave it empty to use "
+            f"{DEFAULT_MODEL}."
         )
     return model
 

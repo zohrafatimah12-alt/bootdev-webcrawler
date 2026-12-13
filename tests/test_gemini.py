@@ -12,7 +12,8 @@ from unittest import mock
 
 import httpx2
 
-from bizlens.analysis.gemini import ALLOWED_FREE_MODELS, DEFAULT_MODEL, GeminiProvider
+from bizlens.analysis.gemini import (ALLOWED_FREE_MODELS, DEFAULT_MODEL, HIDDEN_MODEL,
+                                     GeminiProvider, check_model, shown_model)
 from bizlens.analysis.provider import ProviderConfigError, ProviderError, QuotaExceededError
 from bizlens.config import Settings, load_settings
 
@@ -83,6 +84,16 @@ class TestModels(unittest.TestCase):
         for model in ("gemini-4-carbon", "gemini-3.1-pro-preview", "gemini-flash-latest", ""):
             with self.subTest(model=model), self.assertRaises(ProviderConfigError):
                 GeminiProvider(KEY, model)
+
+    def test_a_rejected_model_value_is_never_repeated(self):
+        mistake = "AIza-pasted-into-the-wrong-setting"
+        with self.assertRaises(ProviderConfigError) as caught:
+            check_model(mistake)
+        self.assertNotIn(mistake, str(caught.exception))
+        self.assertEqual(shown_model(mistake), HIDDEN_MODEL)
+        self.assertEqual(shown_model(""), "gemini-3.5-flash-lite")     # unset: safest default
+        for model in ALLOWED_FREE_MODELS:
+            self.assertEqual(shown_model(model), model)
 
     def test_empty_key_is_rejected(self):
         with self.assertRaises(ProviderConfigError):

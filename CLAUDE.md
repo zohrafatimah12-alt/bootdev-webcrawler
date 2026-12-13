@@ -154,7 +154,7 @@ analysis -> Pandas datasets -> web pages, Plotly charts and exports.
 - Models come from `ALLOWED_FREE_MODELS` in `analysis/gemini.py`
   (`gemini-3.5-flash-lite` default, `gemini-3.8-flash`). Before adding or
   keeping one, recheck https://ai.google.dev/gemini-api/docs/pricing and
-  /models, then update `FREE_TIER_CHECKED` (last: 2026-11-29).
+  /models, then update `FREE_TIER_CHECKED` (last: 2026-12-13).
 - Free-tier limits are per project and shown only in AI Studio
   (https://aistudio.google.com/rate-limit). Do not hardcode numbers.
 - Code cannot detect billing. A listed-free model is charged on a billed

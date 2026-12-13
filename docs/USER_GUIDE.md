@@ -69,7 +69,7 @@ has its own page numbers (supported by current Chrome and Edge).
 ## Gemini free tier
 
 - Only `gemini-3.5-flash-lite` (default) and `gemini-3.8-flash`, listed free on
-  2026-11-29. Recheck Google's pricing page; BizLens cannot notice changes.
+  2026-12-13. Recheck Google's pricing page; BizLens cannot notice changes.
 - **A free-tier model is billed if the key's project has billing enabled.**
   BizLens cannot check this. Keep billing off.
 - One request per confirmed step. No retries, no fallback, no other provider.

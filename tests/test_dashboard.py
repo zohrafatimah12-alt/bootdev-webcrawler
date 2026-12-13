@@ -250,6 +250,23 @@ class TestAnalysisFromTheWeb(WebCase):
         self.assertNotIn('name="consent"', await self.page("/c/acme.test/analyze"))
         self.assertEqual((self.built, self.provider.calls), (0, []))
 
+    async def test_a_wrong_model_setting_is_hidden_and_sends_nothing(self):
+        payload = await self.preview_hash()
+        mistake = "Gemini API Key 7"                 # a key's name in the model setting
+        self.settings = Settings(gemini_api_key=SECRET, gemini_model=mistake,
+                                 free_tier_confirmed=True)
+        settings = await self.page("/settings")
+        self.assertIn("Not allowed", settings)
+        self.assertIn("Remove <code>GEMINI_MODEL</code>", settings)
+        preview = await self.page("/c/acme.test/analyze")
+        self.assertNotIn('name="consent"', preview)
+        for page in (settings, preview):
+            self.assertNotIn(mistake, page)
+            self.assertNotIn(SECRET, page)
+        self.assertEqual(
+            (await self.post("/c/acme.test/analyze", self.form(payload))).status, 400)
+        self.assertEqual((self.built, self.provider.calls), (0, []))
+
     async def test_get_never_sends(self):
         await self.page("/c/acme.test/analyze?step=profile&consent=send-one-request")
         self.assertEqual(self.built, 0)
