@@ -21,6 +21,8 @@ PATH = "/owner/network"
 # A documentation address (RFC 5737): never a real visitor. The page's own test
 # sends it as a forged value to see where such a value lands.
 MARKER = "192.0.2.123"
+# Sent by the page's test as CF-Worker (".invalid" can never be a real zone).
+WORKER_MARKER = "forged-test.invalid"
 OTHER_HEADERS = ("CF-Connecting-IP", "X-Real-IP")
 MAX_LINES, MAX_ENTRIES = 5, 12           # keeps the page small for hostile input
 # Well-known public resolvers, to check the country table itself. None: any
@@ -55,6 +57,23 @@ def kind(address) -> str:
     if ingress.in_cloudflare(address):
         return "Cloudflare"
     return "public" if address.is_global else "private or internal"
+
+
+def worker_zone(values: list[str], host: str) -> str:
+    """Which kind of zone CF-Worker names, without returning the value."""
+    if not values:
+        return ""
+    if len(values) > 1:
+        return "several values"
+    zone = values[0].strip().lower().rstrip(".")
+    labels = host.split(".")
+    if zone == WORKER_MARKER:
+        return "test value"
+    if zone in {".".join(labels[i:]) for i in range(len(labels) - 1)}:
+        return "this site's own parent domain"
+    if zone == "snapdeploy.dev" or zone.endswith(".snapdeploy.dev"):
+        return "snapdeploy.dev"
+    return "another domain"
 
 
 def _split(value: str) -> list[str]:
@@ -118,6 +137,7 @@ def report(request: web.Request, forged: bool = False) -> dict:
                    "port": any(p for _, p in fors), "country": "",
                    "matches": [m for a, _ in fors[:MAX_ENTRIES] for m in places(a)]})
 
+    workers = request.headers.getall("CF-Worker", [])
     peer, _ = parse(request.remote or "")
     chosen_address, _ = parse(client_ip(request))
     landed = [f"line {e['line']}, entry {e['position']}" for e in entries
@@ -138,6 +158,8 @@ def report(request: web.Request, forged: bool = False) -> dict:
         "unsafe": kind(chosen_address) == "test value",
         "table_loaded": table is not None, "range_count": len(table) if table else 0,
         "checks": checks,
+        "worker": worker_zone(workers, request.host.split(":")[0].lower()),
+        "cf_forged": "test value" in others[0]["kind"],
         "guarded": guarded, "conditions": conditions,
         "guarded_country": country(verified),
     }

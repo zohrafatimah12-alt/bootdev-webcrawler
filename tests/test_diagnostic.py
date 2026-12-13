@@ -4,6 +4,7 @@ or documentation ranges, apart from public resolvers used as table checks."""
 import re
 import unittest
 from html import unescape
+from pathlib import Path
 
 from multidict import CIMultiDict
 
@@ -184,6 +185,34 @@ class TestReport(DiagnosticCase):
         self.assertEqual(fact(page, "Country found"), "unknown")
         for secret in ("104.26.14.122", "93.184.216.34"):
             self.assertNotIn(secret, page)
+
+    async def test_the_worker_zone_is_classified_but_never_shown(self):
+        parent = HOST.split(".", 1)[1]
+        for value, expected in (
+                (parent, "present, naming this site&#39;s own parent domain"),
+                ("edge.snapdeploy.dev", "present, naming snapdeploy.dev"),
+                ("secret-zone.example", "present, naming another domain"),
+                (diagnostic.WORKER_MARKER, "present, naming test value")):
+            with self.subTest(value):
+                page = await self.look("104.26.14.122", **{"CF-Worker": value})
+                self.assertIn(expected, page)
+                if value != parent:                    # the parent is in the host name
+                    self.assertNotIn(value, page)
+        self.assertIn("CF-Worker header: <strong>absent</strong>", await self.look(VISITOR))
+
+    async def test_a_forged_value_in_cf_connecting_ip_is_unsafe(self):
+        # A Worker that copied a visitor's X-Real-IP into CF-Connecting-IP.
+        page = await self.look("104.26.14.122", query="?forged=1",
+                               **{"CF-Connecting-IP": diagnostic.MARKER})
+        self.assertIn("came back as CF-Connecting-IP", page)
+        page = await self.look("104.26.14.122", query="?forged=1",
+                               **{"CF-Connecting-IP": "93.184.216.34"})
+        self.assertNotIn("came back as CF-Connecting-IP", page)
+
+    def test_the_page_script_sends_the_markers_the_server_looks_for(self):
+        script = (Path(diagnostic.__file__).parent / "static/js/network.js").read_text()
+        self.assertIn(diagnostic.MARKER, script)
+        self.assertIn(f'"CF-Worker": "{diagnostic.WORKER_MARKER}"', script)
 
     async def test_it_changes_nothing(self):
         before = (sorted((p.name, p.stat().st_mtime_ns) for p in self.root.glob("*")),

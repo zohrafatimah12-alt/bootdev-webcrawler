@@ -1,5 +1,6 @@
 <div data-network-report>
 {% if net.forged %}
+{% if net.cf_forged %}<p class="banner banner-warn" role="alert"><strong>Unsafe:</strong> the test value came back as CF-Connecting-IP, so a visitor can choose it. Keep BIZLENS_CLOUDFLARE_INGRESS off.</p>{% endif %}
 <p class="banner {{ 'banner-warn' if net.unsafe }}" role="alert">{% if net.unsafe %}<strong>Unsafe:</strong> the current setting selects the test value, so any visitor could choose their own country. Set BIZLENS_PROXY_HOPS back to 0.{% elif net.landed %}The test value arrived at {{ net.landed|join('; ') }}. It is not the selected entry.{% else %}The test value did not arrive in X-Forwarded-For (removed or replaced before the app).{% endif %}{% if net.carrying %} It still arrived in {{ net.carrying|join(' and ') }}, so visitors can write that header.{% endif %}</p>
 {% endif %}
 <dl class="facts">
@@ -14,6 +15,7 @@
 <h3>Cloudflare boundary check</h3>
 <div class="table-wrap"><table><thead><tr><th scope="col">Condition</th><th scope="col">This request</th></tr></thead>
 <tbody>{% for label, ok in net.conditions %}<tr><th scope="row">{{ label }}</th><td>{{ 'holds' if ok else 'fails' }}</td></tr>{% endfor %}</tbody></table></div>
+<p>CF-Worker header: <strong>{{ ('present, naming ' ~ net.worker) if net.worker else 'absent' }}</strong>.</p>
 <p>Country this check would give: <strong>{{ net.guarded_country or 'unknown' }}</strong>{% if not net.guarded %} (not used while the mode is off){% endif %}.</p>
 <h3>X-Forwarded-For entries</h3>
 {% if net.entries %}<div class="table-wrap"><table><thead><tr><th scope="col">Line</th><th scope="col">Entry (from the right)</th><th scope="col">Type</th><th scope="col">Port</th><th scope="col">Country</th><th scope="col">Selected</th></tr></thead>

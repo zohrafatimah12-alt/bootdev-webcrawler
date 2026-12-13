@@ -256,20 +256,12 @@ and never add a payment method, buy hours or enable overages.
    | `BIZLENS_LIMIT_GEMINI_PER_DAY` | optional, below your AI Studio daily limit (default 20) |
 
    Every other limit has a tested default (see docs/OPERATIONS.md).
-5. **Verify the visitor address before enabling AI.** By default the country
-   cannot be estimated and AI is refused for everyone. On SnapDeploy the hop
-   setting cannot work: `X-Forwarded-For` holds Cloudflare's address, not the
-   visitor's, so leave `BIZLENS_PROXY_HOPS=0`.
-
-   1. Keep `GEMINI_FREE_TIER_CONFIRMED=no` until every check below passes.
-   2. Open `/owner`, sign in, and follow **Network diagnostic**. Under
-      **Cloudflare boundary check** all four conditions must hold, and the
-      country it would give must be yours. Through a VPN it must follow the VPN.
-   3. Read "Visitor address on SnapDeploy" in
-      [docs/OPERATIONS.md](docs/OPERATIONS.md), including what it cannot prove.
-      If you accept that, set `BIZLENS_CLOUDFLARE_INGRESS=1` and restart.
-   4. Check again with and without a VPN: **Country found** follows you. Then
-      set `GEMINI_FREE_TIER_CONFIRMED=yes`.
+5. **AI stays off on SnapDeploy for now.** The visitor's country cannot be
+   established reliably there, so AI is refused for everyone. Leave
+   `BIZLENS_PROXY_HOPS=0`, `BIZLENS_CLOUDFLARE_INGRESS` unset and
+   `GEMINI_FREE_TIER_CONFIRMED=no`. See "Visitor address on SnapDeploy" in
+   [docs/OPERATIONS.md](docs/OPERATIONS.md). The owner's **Network diagnostic**
+   (`/owner/network`) shows how a request arrives.
 
 6. **Check the site:** `/healthz` responds; two browsers each research a
    company and cannot see each other's work; comparison, exports and limits

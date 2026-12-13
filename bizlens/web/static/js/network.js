@@ -12,7 +12,7 @@ button?.addEventListener("click", async () => {
     const reply = await fetch("/owner/network?forged=1", {
       credentials: "same-origin",
       cache: "no-store",
-      headers: { "X-Forwarded-For": marker, "X-Real-IP": marker, "Forwarded": `for=${marker}` },
+      headers: { "X-Forwarded-For": marker, "X-Real-IP": marker, "Forwarded": `for=${marker}`, "CF-Worker": "forged-test.invalid" },
     });
     const page = new DOMParser().parseFromString(await reply.text(), "text/html");
     const report = page.querySelector("[data-forged-result] [data-network-report]");

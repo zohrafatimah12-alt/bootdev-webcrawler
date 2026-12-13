@@ -67,6 +67,9 @@ class TestCheck(unittest.TestCase):
             "Cloudflare as visitor": [("X-Forwarded-For", EDGE), ("CF-Connecting-IP", EDGE)],
             "cross-zone Worker": [("X-Forwarded-For", EDGE6), ("CF-Connecting-IP", WORKER)],
             "Worker header": [*GOOD, ("CF-Worker", "attacker.example")],
+            # Seen live: no zone name is trusted, not even the platform's own.
+            "platform-looking Worker": [*GOOD, ("CF-Worker", "snapdeploy.app")],
+            "empty Worker header": [*GOOD, ("CF-Worker", "")],
             "only Forwarded and X-Real-IP": [("X-Forwarded-For", EDGE),
                                              ("X-Real-IP", VISITOR),
                                              ("Forwarded", f"for={VISITOR}")],

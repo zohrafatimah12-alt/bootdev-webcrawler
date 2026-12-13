@@ -288,3 +288,5 @@ it, read what arrives, then decide the fix. AI stays off and hops stays 0.
 Audit (2026-12-13): the single forwarded entry is Cloudflare's address. Added an
 opt-in verified `CF-Connecting-IP` check (`BIZLENS_CLOUDFLARE_INGRESS`, off).
 Direct platform access cannot be ruled out; see docs/OPERATIONS.md.
+Live result: `CF-Worker` is present, so the fourth condition fails. Do not enable
+the mode; AI stays refused until a verifiable boundary or another decision.

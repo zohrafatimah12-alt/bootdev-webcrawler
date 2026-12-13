@@ -7,7 +7,7 @@
 {% include "network_report.html" %}
 </section>
 <section class="card"><h2>Forged-header test</h2>
-<p>Sends this page's address a request carrying a made-up test value in <code>X-Forwarded-For</code>, <code>X-Real-IP</code> and <code>Forwarded</code>, and shows where it lands.</p>
+<p>Sends this page's address a request carrying a made-up test value in <code>X-Forwarded-For</code>, <code>X-Real-IP</code>, <code>Forwarded</code> and <code>CF-Worker</code>, and shows where it lands.</p>
 <button class="btn" type="button" data-forged-test>Run the forged-header test</button>
 <p class="muted" data-forged-status role="status"></p>
 <div data-forged-result>{% if net.forged %}{% include "network_report.html" %}{% endif %}</div>

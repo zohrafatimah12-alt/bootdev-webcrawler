@@ -173,6 +173,14 @@ With `1`, `CF-Connecting-IP` is used only when the app's peer is private,
 It cannot be combined with `BIZLENS_PROXY_HOPS` or `BIZLENS_PROXY_SECRET`.
 `Forwarded` and `X-Real-IP` are never read.
 
+**Do not enable it on SnapDeploy (2026-12-13).** Live, three conditions hold
+and the fourth fails: requests arrive with `CF-Worker`, which Cloudflare adds to
+Worker subrequests, so a Worker (presumably the platform's) is in the path. What
+the origin receives in `CF-Connecting-IP` then depends on that Worker's code and
+how it reaches the origin; Cloudflare documents that a Worker can change it.
+SnapDeploy documents none of this. The `CF-Worker` value is a zone name, not a
+credential. So the check stays as it is, the mode stays off and AI stays refused.
+
 What was verified on the live site (2026-12-13): the app's peer is private; a
 forged `X-Forwarded-For` sent through Cloudflare did not reach the app; a
 request carrying its own `CF-Connecting-IP` is refused by Cloudflare (403, error
